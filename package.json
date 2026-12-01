@@ -34,5 +34,10 @@
     "@types/node": "latest",
     "mastra": "1.39.0",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "archiver@8.0.0": {
+      "readdir-glob": "4.0.0"
+    }
   }
 }
