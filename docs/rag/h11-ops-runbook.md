@@ -17,7 +17,13 @@ npm run rag:h11:ops -- preflight
 npm run rag:h11:ops -- dry-run "$H11_SNAPSHOT_DIR"
 ```
 
-As duas operações usam consultas de leitura. O dry-run valida recibos, hashes, identidades e contexto renderizado, consulta a projeção e estima reserva e custo com a posição atual do ledger. Em um banco vazio, espere 40 chunks / 9.863 tokens / 39.452 reservados para a Resolução 15, e 25 / 5.034 / 20.136 para a Resolução 18. `building` e chave ausente são pendências operacionais. Investigue orçamento indisponível, tentativa ambígua, overage, job bloqueado e divergência do catálogo antes de continuar.
+Cada invocação de `preflight` ou `dry-run` abre um cliente PostgreSQL dedicado no session pooler com a CA do projeto e valida o hostname. A primeira instrução SQL é `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;`. A CLI exige confirmação de `current_user` e `session_user` como `rag_app`, modo read-only e isolamento repeatable read. A sonda de runtime e as consultas de catálogo, ledger e preview usam esse cliente na mesma transação. A CLI confirma ou reverte a transação e encerra a conexão antes de reportar sucesso.
+
+O proprietário e o Product Manager substituíram a exigência anterior de proteção no startup pela fronteira transacional explícita anterior à primeira consulta operacional. Essa fronteira protege os modos de leitura contra escrita acidental. A role `rag_app` conserva os privilégios de escrita delimitados pelo catálogo, grants e RLS do E2. Código com acesso à credencial pode abrir outra transação conforme esses privilégios. O comando `execute` continua a usar PgVector e as transações próprias do E2.
+
+A verificação local em ambiente descartável tem escopo próprio. P2 hospedado e os gates G4 e G6 do H11-OPS-A dependem de uma verificação futura autorizada com a identidade `rag_app` no session pooler hospedado. Nessa sessão, registre somente a confirmação da fronteira, os resultados sanitizados do catálogo e ledger e as contagens do dry-run. A decisão de ativação e a autorização da primeira chamada paga são gates separados.
+
+O dry-run valida recibos, hashes, identidades e contexto renderizado, consulta a projeção e estima reserva e custo com a posição atual do ledger. Em um banco vazio, espere 40 chunks / 9.863 tokens / 39.452 reservados para a Resolução 15, e 25 / 5.034 / 20.136 para a Resolução 18. `building` e chave ausente são pendências operacionais. Investigue orçamento indisponível, tentativa ambígua, overage, job bloqueado e divergência do catálogo antes de continuar.
 
 ## Ativação administrativa
 

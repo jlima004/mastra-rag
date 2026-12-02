@@ -10,6 +10,12 @@ H11-OPS uses Node's native fetch at the fixed OpenAI endpoint, with a server-sid
 
 E2 was merged at `d05e05e2dda1d62adbc27535e7e541a6045ad6a3`; its hosted schema and authenticated readiness were confirmed before H11-OPS. S512 and H12 are ratified. The operator entrypoint reuses the E2 ledger for ingestion. Query and evaluation callers remain future work. The [runbook](../rag/h11-ops-runbook.md) covers key custody, preflight, activation and first use. Offline destination proof does not establish which project a future credential bills.
 
+### H11-OPS-A-R2 amendment — 2026-12-02
+
+The owner and Product Manager replaced the startup read-only criterion with an explicit transaction boundary. For `preflight` and `dry-run`, the first application SQL on the dedicated client is `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;`. The CLI confirms both `rag_app` identities and the effective transaction settings on that client before running the readiness probe, catalog, ledger and preview queries. The verified project CA and hostname remain mandatory.
+
+This boundary protects against accidental writes by the operational read commands. The role retains its existing E2 privileges, and the PgVector ingestion path uses the existing E2 write transactions. P2 hosted verification and OPS-A G4 and G6 remain pending. The numerical spending policy and the approval required before a paid call still apply.
+
 ## 2. Owner-ratified MVP budget — 2026-11-19
 
 **All numerical values below were explicitly ratified by the owner on 2026-11-19**, along with paid-embedding consent for their **directly billed OpenAI API account**. This is a financial decision, **not** executable production configuration or permission to bypass live-call gates. Provider controls listed as verified were confirmed by **owner-supplied UI evidence on 2026-11-23**, not by a live API request. See [H11-OPS Issue #32](https://github.com/jlima004/mastra-rag/issues/32).

@@ -28,10 +28,12 @@
     "@mastra/core": "1.83.0",
     "@mastra/pg": "1.35.0",
     "@mastra/libsql": "1.30.0",
-    "js-tiktoken": "1.0.21"
+    "js-tiktoken": "1.0.21",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "latest",
+    "@types/pg": "8.23.1",
     "mastra": "1.39.0",
     "typescript": "^6.0.3"
   },

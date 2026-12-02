@@ -10,20 +10,20 @@ import {
 import {
   estimateH11EmbeddingCostMicroUsd, H11_MVP_POLICY, quoteH11OfflineReservation,
 } from '../src/mastra/rag/embeddings/spend-policy.ts';
-import { prepareCatalog, readPublication, SPACE } from '../src/mastra/rag/ingestion/catalog.ts';
+import { prepareCatalog, readPublication, SPACE, type ValidatedIngestionInput } from '../src/mastra/rag/ingestion/catalog.ts';
 import { withTransaction, type Pool, type Transaction } from '../src/mastra/rag/ingestion/database.ts';
 import { IngestionError } from '../src/mastra/rag/ingestion/errors.ts';
 import { ingestValidatedDocument } from '../src/mastra/rag/ingestion/ingest.ts';
 import { readProjection } from '../src/mastra/rag/ingestion/projection.ts';
 import {
-  MVP_EXPERIMENTAL_CORPUS, MvpAdmissionError, validateMvpSnapshot,
+  MVP_EXPERIMENTAL_CORPUS, MvpAdmissionError, validateMvpSnapshot, type MvpSnapshotPin,
 } from '../src/mastra/rag/processing/mvp-corpus.ts';
-import { SUPABASE_PROJECT_REF } from '../src/mastra/storage/supabase-config.ts';
+import { SUPABASE_PROJECT_REF, type DatabaseEnvironment } from '../src/mastra/storage/supabase-config.ts';
 import {
   RUNTIME_VECTOR_KEY_CONTRACT_SQL, RUNTIME_VECTOR_POLICIES_CONTRACT_SQL,
   RUNTIME_VECTOR_TYPE_CONTRACT_SQL, verifySupabaseRuntimeReadonly,
 } from '../src/mastra/storage/supabase-runtime-probe.ts';
-import { createSupabaseVectorStore } from '../src/mastra/storage/supabase-vector.ts';
+import { OpsError, withH11ReadonlyClient, type ReadonlyClientFactory } from './h11-ops-readonly.ts';
 
 const FIRST_SOURCE = 'br-anpd-res-18-2024';
 const FIRST_CALL_LIMIT = 1;
@@ -32,8 +32,6 @@ type Command =
   | { kind: 'preflight' }
   | { kind: 'dry-run'; directory: string }
   | { kind: 'execute'; directory: string; sourceId: typeof FIRST_SOURCE; maxProviderCalls: 1 };
-
-class OpsError extends Error {}
 
 export function parseH11Command(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === 'preflight') return { kind: 'preflight' };
@@ -51,7 +49,7 @@ function directoryArg(value: string): boolean {
   return !!value && !value.startsWith('-');
 }
 
-async function readPreflight(tx: Transaction) {
+export async function readPreflight(tx: Transaction) {
   assertDirectOpenAITransport();
   // Verify the installed package through E2's version check even with no input.
   prepareMeasuredEmbeddingPlan(createOpenAIEmbeddingProvider(), []);
@@ -114,7 +112,7 @@ async function readPreflight(tx: Transaction) {
   };
 }
 
-async function readOnly<T>(pool: Pool, query: (tx: Transaction) => Promise<T>): Promise<T> {
+async function readExecutePreview<T>(pool: Pool, query: (tx: Transaction) => Promise<T>): Promise<T> {
   return withTransaction(pool, async tx => {
     await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     return query(tx);
@@ -123,7 +121,7 @@ async function readOnly<T>(pool: Pool, query: (tx: Transaction) => Promise<T>): 
 
 async function previewSnapshot(
   tx: Transaction,
-  input: ReturnType<typeof validateMvpSnapshot>,
+  input: ValidatedIngestionInput,
   preflight: Awaited<ReturnType<typeof readPreflight>>,
 ) {
   const catalog = prepareCatalog(input);
@@ -189,22 +187,22 @@ async function previewSnapshot(
   };
 }
 
-/** Used by the CLI and disposable PostgreSQL tests. Every execute invocation reopens the pinned files. */
+async function readDocuments(tx: Transaction, inputs: readonly ValidatedIngestionInput[]) {
+  const preflight = await readPreflight(tx);
+  const documents = [];
+  for (const input of inputs) documents.push(await previewSnapshot(tx, input, preflight));
+  return documents;
+}
+
+/** The write path reopens the pinned snapshot before admitting ingestion. */
 export async function runH11Operation(pool: Pool, args: readonly string[], signal?: AbortSignal) {
   const command = parseH11Command(args);
-  if (command.kind === 'preflight') return readOnly(pool, readPreflight);
+  if (command.kind !== 'execute') throw new OpsError('H11_COMMAND_INVALID');
+  if (!hasOpenAIEmbeddingCredential()) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
 
-  if (command.kind === 'execute' && !hasOpenAIEmbeddingCredential()) {
-    throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
-  }
-  const pins = command.kind === 'dry-run' ? MVP_EXPERIMENTAL_CORPUS.snapshots
-    : MVP_EXPERIMENTAL_CORPUS.snapshots.filter(pin => pin.sourceId === FIRST_SOURCE);
+  const pins = MVP_EXPERIMENTAL_CORPUS.snapshots.filter(pin => pin.sourceId === FIRST_SOURCE);
   const inputs = pins.map(pin => validateMvpSnapshot(command.directory, pin));
-  const documents = await readOnly(pool, async tx => {
-    const preflight = await readPreflight(tx);
-    return Promise.all(inputs.map(input => previewSnapshot(tx, input, preflight)));
-  });
-  if (command.kind === 'dry-run') return { documents };
+  const documents = await readExecutePreview(pool, tx => readDocuments(tx, inputs));
   const [first] = documents;
   const firstBatch = !first.published && first.chunks === 25 && first.missingChunks === first.chunks &&
     first.measuredTokens === 5034 && first.missingTokens === first.measuredTokens && first.initialReservationTokens === 20136 &&
@@ -218,27 +216,55 @@ export async function runH11Operation(pool: Pool, args: readonly string[], signa
   });
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  parseH11Command(args);
+type H11Environment = DatabaseEnvironment & { H11_SUPABASE_PROJECT_REF?: string };
+type H11CommandOptions = {
+  environment?: H11Environment;
+  signal?: AbortSignal;
+  createClient?: ReadonlyClientFactory;
+  createVectorStore?: (environment: DatabaseEnvironment) => { pool: Pool };
+  validateSnapshot?: (directory: string, pin: MvpSnapshotPin) => ValidatedIngestionInput;
+};
+
+export async function runH11Command(args: readonly string[], options: H11CommandOptions = {}) {
+  const command = parseH11Command(args);
+  const { environment = process.env, signal, createClient, validateSnapshot = validateMvpSnapshot } = options;
   assertDirectOpenAITransport();
-  if (process.env.H11_SUPABASE_PROJECT_REF !== SUPABASE_PROJECT_REF ||
-      !process.env.SUPABASE_CA_CERT_BASE64) {
+  if (environment.H11_SUPABASE_PROJECT_REF !== SUPABASE_PROJECT_REF || !environment.SUPABASE_CA_CERT_BASE64) {
     throw new OpsError('H11_HOSTED_TARGET_NOT_CONFIRMED');
   }
-  const { pool } = createSupabaseVectorStore();
+
+  if (command.kind !== 'execute') {
+    const inputs = command.kind === 'dry-run'
+      ? MVP_EXPERIMENTAL_CORPUS.snapshots.map(pin => validateSnapshot(command.directory, pin))
+      : null;
+    return withH11ReadonlyClient(environment, signal, async tx => {
+      await verifySupabaseRuntimeReadonly(tx);
+      return inputs ? { documents: await readDocuments(tx, inputs) } : readPreflight(tx);
+    }, createClient);
+  }
+
+  const createVectorStore = options.createVectorStore ??
+    (await import('../src/mastra/storage/supabase-vector.ts')).createSupabaseVectorStore;
+  const { pool } = createVectorStore(environment);
+  try {
+    await verifySupabaseRuntimeReadonly(pool);
+    return await runH11Operation(pool, args, signal);
+  } finally {
+    await pool.end();
+  }
+}
+
+async function main() {
   const controller = new AbortController();
   const abort = () => controller.abort();
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
   try {
-    await verifySupabaseRuntimeReadonly(pool);
-    const result = await runH11Operation(pool, args, controller.signal);
+    const result = await runH11Command(process.argv.slice(2), { signal: controller.signal });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   } finally {
     process.removeListener('SIGINT', abort);
     process.removeListener('SIGTERM', abort);
-    await pool.end();
   }
 }
 

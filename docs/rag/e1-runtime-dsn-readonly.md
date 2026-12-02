@@ -31,6 +31,8 @@ The user already proved an independent TLS `verify-full` login as `rag_app` usin
 
 ## Operator acceptance — no write operations
 
+H11-OPS-A-R2 uses the same DSN and TLS policy. The H11 `preflight` and `dry-run` commands run the E1 probe inside the dedicated PostgreSQL transaction described in the [H11-OPS runbook](h11-ops-runbook.md). The authenticated route and `db:check` follow the E1 acceptance procedure below. H11 checks in disposable environments and on the hosted session pooler require separate evidence.
+
 - From a private trusted workstation with the same server-only env configuration, run `npm run db:check`. The command now refuses privileged DSNs and performs the same SELECT-only runtime gate. Output only `E1 runtime read-only check passed: rag_app identity, vector catalog and RLS ready.` or a sanitized error category. Ensure `.env` is ignored/private (`0600`) and do not include raw env values in CI logs.
 - After controlled deploy, use the existing authenticated, internal `GET /internal/readiness/supabase` with an operator token **privately**. The expected result is HTTP 200 with only `{"status":"ok"}`. Never paste request headers or token. HTTP 503 with a fixed category is a **STOP**; do not use a privileged DSN or disable TLS to force a green check.
 - Independently verify through the Supabase project-scoped metadata postflight that registry remains `building`, vector row count remains zero, H5 migration ledger untouched, RLS/grants unchanged and Security Advisor clean. A successful generic `/health` or a CI pass **does not** prove the live runtime DSN works.
