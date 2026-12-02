@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { documentId, sha256 } from '../src/mastra/rag/contracts/ids.ts';
 import type { SourceManifestEntry } from '../src/mastra/rag/contracts/types.ts';
 import { createOpenAIEmbeddingProvider } from '../src/mastra/rag/embeddings/openai.ts';
-import { runH11Operation } from './h11-ops.ts';
+import { readPreflight, runH11Operation } from './h11-ops.ts';
 import { reconcileEmbeddingAttempt } from '../src/mastra/rag/embeddings/durable-budget.ts';
 import { cancelExpiredIngestion } from '../src/mastra/rag/ingestion/jobs.ts';
 import { prepareCatalog, type ValidatedIngestionInput } from '../src/mastra/rag/ingestion/catalog.ts';
@@ -77,14 +77,14 @@ async function view(input: ValidatedIngestionInput) {
 
 test('H11 read-only preflight reports the compatible E2 space in active and building states', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('preflight attempted HTTP dispatch'));
-  const preflight = await runH11Operation(app, ['preflight']);
+  const preflight = await withTransaction(app, readPreflight);
   assert.ok('spaceStatus' in preflight);
   assert.equal(preflight.spaceStatus, 'active');
   assert.equal(preflight.durableControlsPresent, true);
   assert.deepEqual(preflight.attempts, { ambiguous: false, overage: false });
   await admin.query("UPDATE rag.embedding_space SET status='building' WHERE space_id='chunks_te3s_1536_v1'");
   try {
-    const building = await runH11Operation(app, ['preflight']);
+    const building = await withTransaction(app, readPreflight);
     assert.ok('spaceStatus' in building);
     assert.equal(building.spaceStatus, 'building');
     assert.ok(building.pending.includes('HOSTED_SPACE_ACTIVATION_PENDING'));
