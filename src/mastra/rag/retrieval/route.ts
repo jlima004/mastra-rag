@@ -1,14 +1,10 @@
 import { registerApiRoute } from '@mastra/core/server';
 import { RAG_OPERATOR_ID } from '../../security/server-auth.ts';
-import { createSupabaseVectorStore } from '../../storage/supabase-vector.ts';
 import { RagEmbeddingError } from '../embeddings/errors.ts';
-import {
-  assertDirectOpenAITransport, createOpenAIEmbeddingProvider, hasOpenAIEmbeddingCredential,
-} from '../embeddings/openai.ts';
+import { loadRetrievalDependencies } from './runtime.ts';
 import { parseRetrievalRequest, retrievePublishedChunks } from './retrieve.ts';
 
 const MAX_BODY_BYTES = 16 * 1024;
-let vector: ReturnType<typeof createSupabaseVectorStore> | undefined;
 
 export async function readRetrievalBody(request: Request): Promise<unknown> {
   if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES || !request.body) {
@@ -32,18 +28,7 @@ export async function readRetrievalBody(request: Request): Promise<unknown> {
   }
 }
 
-type RetrievalDependencies = Pick<Parameters<typeof retrievePublishedChunks>[0], 'vector' | 'provider'>;
-
-function runtimeDependencies(): RetrievalDependencies {
-  if (process.env.RAG_QUERY_EMBEDDINGS_ENABLED !== 'true' || !hasOpenAIEmbeddingCredential()) {
-    throw new RagEmbeddingError('EMBED_PAID_NOT_AUTHORIZED');
-  }
-  assertDirectOpenAITransport();
-  vector ??= createSupabaseVectorStore();
-  return { vector, provider: createOpenAIEmbeddingProvider({ allowPaidCalls: true }) };
-}
-
-export function createRetrievalRoute(loadDependencies: () => RetrievalDependencies = runtimeDependencies) {
+export function createRetrievalRoute(loadDependencies = loadRetrievalDependencies) {
   return registerApiRoute('/internal/rag/retrieve', {
     method: 'POST',
     requiresAuth: true,

@@ -74,6 +74,7 @@ jobs:
           NODE_ENV: production
           PORT: '4122'
           RAG_QUERY_EMBEDDINGS_ENABLED: 'false'
+          RAG_GENERATION_ENABLED: 'false'
           RAG_SERVER_API_TOKEN: ci-only-nonsecret-auth-token-0123456789abcdef
         run: |
           set -euo pipefail
@@ -146,7 +147,21 @@ jobs:
             http://127.0.0.1:4122/internal/rag/retrieve)
           test "$retrieval_disabled_status" = '503'
 
-          echo 'PASS: production bundle anonymous 401 and authenticated CONFIGURATION 503.'
+          agent_request='{"messages":"Como deve ser formalizada a indicação do encarregado?"}'
+          for endpoint in generate stream; do
+            agent_url="http://127.0.0.1:4122/api/agents/rag/${endpoint}"
+            agent_unauth_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --header 'Content-Type: application/json' --data "$agent_request" "$agent_url")
+            test "$agent_unauth_status" = '401'
+
+            agent_disabled_status=$(curl --silent --output /tmp/mastra-rag-agent.json --write-out '%{http_code}' \
+              --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" \
+              --header 'Content-Type: application/json' --data "$agent_request" "$agent_url")
+            test "$agent_disabled_status" = '200'
+            grep -Fq 'A geração de respostas RAG está desabilitada' /tmp/mastra-rag-agent.json
+          done
+
+          echo 'PASS: production bundle auth, retrieval and disabled RAG agent.'
 
       - name: Smoke-test disabled Turso durability probe in production bundle
         env:
