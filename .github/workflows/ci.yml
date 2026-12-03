@@ -73,6 +73,7 @@ jobs:
         env:
           NODE_ENV: production
           PORT: '4122'
+          RAG_QUERY_EMBEDDINGS_ENABLED: 'false'
           RAG_SERVER_API_TOKEN: ci-only-nonsecret-auth-token-0123456789abcdef
         run: |
           set -euo pipefail
@@ -127,6 +128,23 @@ jobs:
           fi
 
           node -e "const assert = require('node:assert/strict'); const fs = require('node:fs'); assert.deepEqual(JSON.parse(fs.readFileSync('/tmp/mastra-supabase-readiness.json', 'utf8')), {status: 'unavailable', category: 'CONFIGURATION'});"
+
+          retrieval_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST --header 'Content-Type: application/json' --data '{"query":"teste"}' \
+            http://127.0.0.1:4122/internal/rag/retrieve)
+          test "$retrieval_status" = '401'
+
+          invalid_retrieval_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" \
+            --request POST --header 'Content-Type: application/json' --data '{"query":"teste","tenant_id":"public"}' \
+            http://127.0.0.1:4122/internal/rag/retrieve)
+          test "$invalid_retrieval_status" = '400'
+
+          retrieval_disabled_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" \
+            --request POST --header 'Content-Type: application/json' --data '{"query":"teste"}' \
+            http://127.0.0.1:4122/internal/rag/retrieve)
+          test "$retrieval_disabled_status" = '503'
 
           echo 'PASS: production bundle anonymous 401 and authenticated CONFIGURATION 503.'
 
@@ -200,7 +218,7 @@ jobs:
         env:
           E1_LOCAL_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/test-e1-h6-postgrest-local.sh
-      - name: Verify durable ingestion, spend and erasure with fake and simulated OpenAI providers
+      - name: Verify durable ingestion, erasure and retrieval with simulated embeddings
         env:
           E1_LOCAL_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/test-e2-local.sh

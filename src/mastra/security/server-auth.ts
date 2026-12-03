@@ -1,5 +1,7 @@
 import { SimpleAuth } from '@mastra/core/server';
 
+export const RAG_OPERATOR_ID = 'rag-operator';
+
 export type AuthEnvironment = Readonly<{
   RAG_SERVER_API_TOKEN?: string;
   MASTRA_PROJECT_ID?: string;
@@ -30,7 +32,7 @@ export function createServerAuth(environment: AuthEnvironment = process.env) {
   const tokens: Record<string, { id: string; name: string; role: 'admin' }> =
     Object.create(null);
   if (token) {
-    tokens[token] = { id: 'rag-operator', name: 'RAG operator', role: 'admin' };
+    tokens[token] = { id: RAG_OPERATOR_ID, name: 'RAG operator', role: 'admin' };
   }
   return new SimpleAuth({ tokens });
 }

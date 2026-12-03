@@ -6,12 +6,17 @@ import { embeddingBackoffMs } from './job.ts';
 import type { MeasuredEmbeddingBatch, MeasuredEmbeddingPlan } from './measured-preflight.ts';
 import { requireEmbeddingUsage, validateEmbeddingVectors } from './provider.ts';
 import { requireEmbeddingSpace } from './space.ts';
-import { H11_MODEL_ID, H11_MVP_POLICY, quoteH11OfflineReservation } from './spend-policy.ts';
+import { H11_MODEL_ID, H11_MVP_POLICY, quoteH11OfflineReservation, type EmbeddingBudgetPurpose } from './spend-policy.ts';
 
 const BUDGET_SCOPE = 'h11-rag-mastra';
 const MAX_RETRIES = RAG_LIMITS.MAX_JOB_ATTEMPTS - 1;
 const SPACE = requireEmbeddingSpace('chunks_te3s_1536_v1');
-type BudgetPurpose = 'ingestion' | 'evaluation';
+type BudgetBatch = Pick<MeasuredEmbeddingBatch, 'hash' | 'tokens'> & {
+  chunks: readonly { chunkId: string }[];
+};
+type BudgetPlan = Pick<MeasuredEmbeddingPlan, 'spaceId' | 'totalTokens' | 'worstCaseTokenReservation'> & {
+  batches: readonly BudgetBatch[];
+};
 
 type StoredBatch = {
   chunk_ids: string[];
@@ -21,7 +26,7 @@ type StoredBatch = {
 type Reservation = {
   batch_plan: StoredBatch[];
   batch_chunk_ids: string[][];
-  purpose: BudgetPurpose | 'query';
+  purpose: EmbeddingBudgetPurpose;
   space_id: string;
   reserved_tokens: number;
   measured_tokens: number;
@@ -70,7 +75,7 @@ async function lockBudget(tx: Transaction): Promise<void> {
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('rag:embedding-budget:' || $1, 0))", [BUDGET_SCOPE]);
 }
 
-function batchIdentity(batch: MeasuredEmbeddingBatch): StoredBatch {
+function batchIdentity(batch: BudgetBatch): StoredBatch {
   return { chunk_ids: batch.chunks.map(chunk => chunk.chunkId), tokens: batch.tokens, hash: batch.hash };
 }
 
@@ -113,8 +118,8 @@ export async function readEmbeddingBudget(tx: Transaction) {
 export async function reserveEmbeddingPlan(
   tx: Transaction,
   jobId: string,
-  plan: MeasuredEmbeddingPlan,
-  purpose: BudgetPurpose = 'ingestion',
+  plan: BudgetPlan,
+  purpose: EmbeddingBudgetPurpose = 'ingestion',
 ): Promise<void> {
   await lockBudget(tx);
   const batchPlan = plan.batches.map(batchIdentity);
@@ -175,7 +180,7 @@ function assertUnambiguous(attempts: AttemptRow[]): void {
  * was never dispatched. Without provider idempotency a new worker cannot distinguish the two.
  */
 export async function beginEmbeddingAttempt(
-  tx: Transaction, jobId: string, batchIndex: number, batch: MeasuredEmbeddingBatch,
+  tx: Transaction, jobId: string, batchIndex: number, batch: BudgetBatch,
   maxProviderCalls?: number,
 ): Promise<BatchAttempt> {
   await lockBudget(tx);
@@ -241,7 +246,7 @@ export async function assertEmbeddingDispatchPermitted(tx: Transaction, attemptI
 }
 
 /** Compare measured input with provider-reported usage before discarding any invalid response. */
-export function inspectEmbeddingResponse(response: unknown, batch: MeasuredEmbeddingBatch): EmbeddingAttemptOutcome {
+export function inspectEmbeddingResponse(response: unknown, batch: BudgetBatch): EmbeddingAttemptOutcome {
   let reportedTokens: number;
   try {
     const raw = response as { usage: unknown; vectors: unknown };
