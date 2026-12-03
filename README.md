@@ -4,7 +4,7 @@ Mastra TypeScript project for a future document-grounded RAG using [Supabase Pos
 
 ## Status
 
-**Current scope:** Step B source contracts and Step C offline extraction/chunking are merged. Step D adds an **offline embedding adapter and budgeted batch executor in PR #10 Draft**; no paid embedding calls, active document ingestion, vector indexes or RAG agents are enabled.
+**Current scope:** Step F provides authenticated semantic retrieval over published vectors. Step G adds a document-grounded agent in Mastra Studio with generation disabled by default.
 
 - The existing Mastra Cloud project association is preserved.
 - The Supabase project is `lmocjhpajhxegzobydau` in São Paulo.
@@ -24,7 +24,28 @@ npm run build
 npm run dev
 ```
 
-Mastra Studio runs at `http://localhost:4111`; no agents will appear until a later PR implements them.
+Mastra Studio runs at `http://localhost:4111`.
+
+### RAG documental no Studio
+
+Configure `RAG_SERVER_API_TOKEN` no servidor local e execute `npm run dev`.
+Abra `http://localhost:4111/agents?auth_header=Bearer%20<TOKEN>` no navegador
+local, substituindo `<TOKEN>` pelo token privado, e escolha **RAG documental**.
+Com a configuração padrão, o chat informa que a geração está desabilitada sem
+consultar a base nem enviar a pergunta a um provedor.
+
+Após a autorização do modelo e da execução paga, o servidor usa
+`RAG_GENERATION_ENABLED=true`, `RAG_GENERATION_MODEL=openai/<modelo-aprovado>`,
+`OPENAI_API_KEY` e a configuração de embeddings de consulta do Step F
+(`RAG_QUERY_EMBEDDINGS_ENABLED=true`). O modelo informado precisa suportar Chat
+Completions com Structured Outputs. A pergunta mais recente é tratada de forma
+independente a cada turno. O agente faz uma recuperação com `topK=5` e, quando
+há contexto, uma chamada ao modelo com até 768 tokens de saída. A resposta
+apresenta passagens literais com documento, artigo e link para a fonte oficial.
+Quando não há evidência suficiente, o agente informa a insuficiência do contexto.
+
+A suíte local reutiliza as [nove perguntas do Step F](eval/retrieval/gold-v1.jsonl)
+com passagens e provedores simulados.
 
 ## Connecting the Supabase database (server only)
 

@@ -1,3 +1,4 @@
+import { postOpenAI } from '../openai-transport.ts';
 import { countH9Cl100kTokens } from '../processing/cl100k-counter.ts';
 import { RagEmbeddingError } from './errors.ts';
 import { requireEmbeddingUsage, validateEmbeddingVectors, type EmbeddingProvider } from './provider.ts';
@@ -180,24 +181,11 @@ export function createOpenAIEmbeddingProvider(
         throw new RagEmbeddingError('EMBED_INVALID_INPUT');
       }
       const signal = AbortSignal.any([options.signal, AbortSignal.timeout(TIMEOUT_MS)]);
-      const bytes = new TextEncoder().encode(JSON.stringify({
-        model, input: exactInputs, dimensions: dimension, encoding_format: 'float',
-      }));
-      // Node's fetch can replay a buffered request on HTTP 421. A one-shot
-      // stream has no replayable body source in the bundled Undici.
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) { controller.enqueue(bytes); controller.close(); },
-      });
-      const request: RequestInit & { duplex: 'half' } = {
-        method: 'POST', redirect: 'error', signal, body, duplex: 'half',
-        headers: {
-          Authorization: `Bearer ${key}`, 'Content-Type': 'application/json',
-          'Content-Length': String(bytes.byteLength),
-        },
-      };
       let raw: unknown;
       try {
-        const response = await fetch(endpoint, request);
+        const response = await postOpenAI(endpoint, key, {
+          model, input: exactInputs, dimensions: dimension, encoding_format: 'float',
+        }, signal);
         if (!response.ok) throw await httpFailure(response, signal);
         raw = await readJSON(response, MAX_RESPONSE_BYTES, signal);
       } catch (error) {
