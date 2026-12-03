@@ -26,3 +26,6 @@ sql < "$migration"
 node --experimental-strip-types --test scripts/test-e2-ingestion-local.ts
 node --experimental-strip-types --test scripts/test-e2-retention-local.ts
 node --experimental-strip-types --test scripts/test-e2-budget-local.ts
+
+sql < supabase/migrations/20261203190927_rag_query_embedding_jobs.sql
+node --experimental-strip-types --test scripts/test-retrieval-local.ts

@@ -1,0 +1,9 @@
+{"id":"anpd18-01","query":"Como deve ser formalizada a indicação do encarregado?","gold":{"anpd-res-18-2024:anexo1:art3":2},"type":"factoid"}
+{"id":"anpd18-02","query":"Se o encarregado sair de férias, quem atende os titulares e a ANPD?","gold":{"anpd-res-18-2024:anexo1:art4":2},"type":"colloquial"}
+{"id":"anpd18-03","query":"Um operador precisa sempre indicar um encarregado?","gold":{"anpd-res-18-2024:anexo1:art6":2},"type":"factoid"}
+{"id":"anpd18-04","query":"Quais canais de contato do encarregado a organização deve publicar e manter atualizados?","gold":{"anpd-res-18-2024:anexo1:art8":1,"anpd-res-18-2024:anexo1:art9":2},"type":"multi"}
+{"id":"anpd18-05","query":"Que certificado ou formação específica eu preciso ter para trabalhar como encarregado?","gold":{"anpd-res-18-2024:anexo1:art14":2,"anpd-res-18-2024:anexo1:art7":1},"type":"colloquial"}
+{"id":"anpd18-06","query":"O que o encarregado deve fazer quando recebe uma comunicação da ANPD?","gold":{"anpd-res-18-2024:anexo1:art15":2},"type":"factoid"}
+{"id":"anpd18-07","query":"Quem responde pela conformidade do tratamento e o encarregado assume essa responsabilidade perante a ANPD?","gold":{"anpd-res-18-2024:anexo1:art11":2,"anpd-res-18-2024:anexo1:art17":2},"type":"multi"}
+{"id":"anpd18-08","query":"Dá para atuar como encarregado de várias empresas e o que fazer se houver possível conflito de interesse?","gold":{"anpd-res-18-2024:anexo1:art19":2,"anpd-res-18-2024:anexo1:art20":2,"anpd-res-18-2024:anexo1:art21":1},"type":"multi"}
+{"id":"anpd18-09","query":"Qual é a alíquota máxima do imposto de renda de pessoa física?","gold":{},"type":"out_of_scope"}

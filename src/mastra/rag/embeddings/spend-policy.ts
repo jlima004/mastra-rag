@@ -3,6 +3,7 @@ import { RagEmbeddingError } from './errors.ts';
 import type { EmbeddingJobPlan } from './job.ts';
 
 export const H11_MODEL_ID = 'openai/text-embedding-3-small' as const;
+export type EmbeddingBudgetPurpose = 'ingestion' | 'evaluation' | 'query';
 export const H11_PRICE_MICRO_USD_PER_MILLION_INPUT_TOKENS = 20_000n;
 const ONE_MILLION = 1_000_000n;
 export const MICRO_USD_PER_CENT = 10_000n;
@@ -46,7 +47,7 @@ export type H11OfflineSnapshot = Readonly<{
 
 export type H11OfflineQuote = Readonly<{
   modelId: typeof H11_MODEL_ID;
-  purpose: 'ingestion' | 'evaluation';
+  purpose: EmbeddingBudgetPurpose;
   requestedReservedTokens: number;
   estimatedRequestMicroUsd: bigint;
   projectedMonthlyReservedTokens: number;
@@ -92,7 +93,7 @@ export function quoteH11OfflineReservation(
   policy: H11OfflinePolicy,
   snapshot: H11OfflineSnapshot,
   plan: Pick<EmbeddingJobPlan, 'spaceId' | 'worstCaseTokenReservation'>,
-  purpose: 'ingestion' | 'evaluation',
+  purpose: EmbeddingBudgetPurpose,
 ): H11OfflineQuote {
   if (!policy || !snapshot || !plan ||
       policy.modelId !== H11_MODEL_ID ||
@@ -113,7 +114,7 @@ export function quoteH11OfflineReservation(
       snapshot.evaluationMonthlyReservedTokens > snapshot.monthlyReservedTokens ||
       plan.spaceId !== 'chunks_te3s_1536_v1' ||
       !nonnegative(plan.worstCaseTokenReservation, RAG_LIMITS.MAX_TOKENS_PER_JOB) ||
-      (purpose !== 'ingestion' && purpose !== 'evaluation')) {
+      (purpose !== 'ingestion' && purpose !== 'evaluation' && purpose !== 'query')) {
     invalid();
   }
 

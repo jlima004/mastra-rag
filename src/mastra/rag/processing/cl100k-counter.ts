@@ -48,12 +48,14 @@ function getTokenizer(): Tiktoken {
  * This is deterministic offline vocabulary tokenization, NOT a proof of
  * provider-billed usage, production admission, or H9 source validation.
  */
-export function countH9Cl100kTokens(text: string): number {
+export function countH9Cl100kTokens(text: string, purpose: 'document' | 'query' = 'document'): number {
   if (typeof text !== 'string' || !text.trim() ||
       text.length > H9_MAX_AUDIT_INPUT_CHARS ||
       INVALID_UNICODE.test(text)) invalid();
   try {
-    const count = getTokenizer().encode(text).length;
+    const encoder = getTokenizer();
+    // Treat strings that resemble tokenizer control tokens as ordinary query text.
+    const count = (purpose === 'query' ? encoder.encode(text, [], []) : encoder.encode(text)).length;
     if (!Number.isSafeInteger(count) || count < 1) invalid();
     return count;
   } catch {

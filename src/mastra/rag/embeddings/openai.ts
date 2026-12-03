@@ -4,6 +4,8 @@ import { requireEmbeddingUsage, validateEmbeddingVectors, type EmbeddingProvider
 import { requireEmbeddingSpace } from './space.ts';
 
 const SPACE = requireEmbeddingSpace('chunks_te3s_1536_v1');
+// Up to 1,000 Unicode code points at four UTF-8 bytes per code point.
+export const OPENAI_QUERY_MAX_INPUT_TOKENS = 4_000;
 export const OPENAI_EMBEDDING_CONFIG = Object.freeze({
   endpoint: 'https://api.openai.com/v1/embeddings',
   provider: 'openai',
@@ -170,7 +172,8 @@ export function createOpenAIEmbeddingProvider(
       if (!key) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
       const exactInputs = [...inputs];
       try {
-        if (exactInputs.some(value => countH9Cl100kTokens(value) > maxInputTokens)) {
+        const tokenLimit = options.purpose === 'query' ? OPENAI_QUERY_MAX_INPUT_TOKENS : maxInputTokens;
+        if (exactInputs.some(value => countH9Cl100kTokens(value, options.purpose) > tokenLimit)) {
           throw new RagEmbeddingError('EMBED_INVALID_INPUT');
         }
       } catch {

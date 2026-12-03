@@ -6,6 +6,10 @@ const USER = { app: 'rag_app', owner: 'postgres' } as const;
 
 /** This harness takes no external DSN and verifies the isolated fixture's identity. */
 export async function openE2LocalPool(role: keyof typeof USER = 'app'): Promise<Pool> {
+  return (await openE2LocalVector(role)).pool;
+}
+
+export async function openE2LocalVector(role: keyof typeof USER = 'app'): Promise<PgVector> {
   const user = USER[role];
   const vector = new PgVector({
     id: 'e2-local-disposable-only',
@@ -24,7 +28,7 @@ export async function openE2LocalPool(role: keyof typeof USER = 'app'): Promise<
       FROM rag.e2_disposable_test_marker
     `, [E2_LOCAL_MARKER, user]);
     if (proof.rows.length !== 1 || proof.rows[0].valid !== true) throw new Error();
-    return pool;
+    return vector;
   } catch {
     await pool.end();
     throw new Error('E2_LOCAL_DATABASE_REQUIRED');
