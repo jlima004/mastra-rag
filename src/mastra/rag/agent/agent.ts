@@ -3,17 +3,14 @@ import type { MessageListInput } from '@mastra/core/agent/message-list';
 import type { LanguageModel, MastraModelConfig } from '@mastra/core/llm';
 import { parseRetrievalRequest, retrievePublishedChunks } from '../retrieval/retrieve.ts';
 import { loadRetrievalDependencies } from '../retrieval/runtime.ts';
-import {
-  GENERATION_INSTRUCTIONS, loadGeneration, MAX_EXCERPT_LENGTH, MAX_EXCERPTS,
-} from './generation.ts';
+import { formatEvidence, INSUFFICIENT_CONTEXT, prepareEvidence } from './evidence.ts';
+import { GENERATION_INSTRUCTIONS, loadGeneration } from './generation.ts';
 
 export const RAG_AGENT_ID = 'rag';
-export const INSUFFICIENT_CONTEXT = 'O contexto recuperado é insuficiente para responder à pergunta.';
 export const GENERATION_DISABLED = 'A geração de respostas RAG está desabilitada ou sem configuração autorizada.';
 const UNAVAILABLE = 'O agente RAG está temporariamente indisponível.';
 const TOP_K = 5;
 
-type RetrievalResult = Awaited<ReturnType<typeof retrievePublishedChunks>>['results'][number];
 type StreamModel = Extract<LanguageModel, { specificationVersion: 'v2' }>;
 type ModelCall = Parameters<StreamModel['doStream']>[0];
 type StreamPart = NonNullable<Awaited<ReturnType<StreamModel['doStream']>>['stream']> extends
@@ -26,45 +23,20 @@ type RetrieveForAgent = (request: RetrievalRequest, signal: AbortSignal) =>
 const runtimeRetrieve: RetrieveForAgent = (request, signal) =>
   retrievePublishedChunks({ ...loadRetrievalDependencies(), request, signal, namespace: 'public' });
 
-function escapeMarkdown(text: string): string {
-  return text.replace(/[\r\n\t]+/g, ' ').replace(/[\\`*_{}\[\]()<>#+.!|~:\-]/g, '\\$&');
-}
-
-function formatEvidence(output: unknown, hits: RetrievalResult[]): string {
-  if (!output || typeof output !== 'object' || Object.keys(output).length !== 1 ||
-      !('evidencias' in output) || !Array.isArray(output.evidencias) ||
-      output.evidencias.length < 1 || output.evidencias.length > MAX_EXCERPTS) return INSUFFICIENT_CONTEXT;
-
-  const passages = new Set<string>();
-  for (const entry of output.evidencias) {
-    if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 2 ||
-        !Number.isInteger(entry.trecho) || typeof entry.citacao !== 'string') return INSUFFICIENT_CONTEXT;
-    const hit = hits[entry.trecho - 1];
-    const quote = entry.citacao.trim();
-    if (!hit || !quote || quote.length > MAX_EXCERPT_LENGTH || !hit.text.includes(quote)) {
-      return INSUFFICIENT_CONTEXT;
-    }
-    const { title, articleIds, locator } = hit.citation;
-    const url = URL.canParse(hit.citation.url) ? new URL(hit.citation.url) : undefined;
-    if (url?.protocol !== 'https:' || url.username || url.password) return INSUFFICIENT_CONTEXT;
-    const articles = articleIds.map(id => {
-      const number = /:art(\d+(?:-[a-z])?)$/.exec(id)?.[1];
-      return number ? `${id.includes(':anexo1:') ? 'Anexo, ' : ''}art. ${number}` : '';
-    });
-    if (!articles.length || articles.some(article => !article)) return INSUFFICIENT_CONTEXT;
-    const articleLabel = articles.length === 1 ? articles[0] : `artigos no trecho (${articles.join('; ')})`;
-    passages.add(
-      `> “${escapeMarkdown(quote)}”\n\n` +
-      `**${escapeMarkdown(title)}** · ${escapeMarkdown(articleLabel)} · [Fonte oficial](<${url.href}>) ` +
-      `· trecho ${locator.charStart}–${locator.charEnd}`,
-    );
-  }
-  return [...passages].join('\n\n');
-}
+type EvidenceDiagnostic = {
+  outcome: ReturnType<typeof formatEvidence>['outcome'] | 'no_context';
+  hits: number;
+  candidates: number;
+  rejectedHits: number;
+  acceptedSelections: number;
+  rejectedSelections: number;
+};
+type ReportEvidence = (diagnostic: EvidenceDiagnostic) => void;
 
 function createRagModel(
   retrieve: RetrieveForAgent,
   generation: typeof loadGeneration,
+  report: ReportEvidence,
 ) {
   const usage = { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined };
   const answer = async ({ prompt, abortSignal }: ModelCall) => {
@@ -83,13 +55,19 @@ function createRagModel(
         const response = await retrieve(request, signal);
         const hits = response.results.slice(0, TOP_K);
         signal.throwIfAborted();
-        text = hits.length
-          ? formatEvidence(await generate({
-              pergunta: request.query,
-              trechos: hits.map((hit, i) => ({ trecho: i + 1, texto: hit.text })),
-            }, signal), hits)
-          : INSUFFICIENT_CONTEXT;
+        const { trechos, byId, rejectedHits } = prepareEvidence(hits);
+        const result = byId.size
+          ? formatEvidence(await generate({ pergunta: request.query, trechos }, signal), byId)
+          : {
+              outcome: rejectedHits > 0 ? 'evidence_rejected' as const : 'no_context' as const,
+              acceptedSelections: 0,
+              rejectedSelections: 0,
+              text: INSUFFICIENT_CONTEXT,
+            };
         signal.throwIfAborted();
+        const { text: answerText, ...counts } = result;
+        report({ ...counts, hits: hits.length, candidates: byId.size, rejectedHits });
+        text = answerText;
       }
     } catch {
       signal.throwIfAborted();
@@ -147,6 +125,12 @@ class RagAgent extends Agent {
     this.#ragModel = model;
   }
 
+  // @mastra/server exposes this capability to Studio. A stateless agent uses
+  // the direct /stream transport even when the Studio client enables signals.
+  supportsMemory(): false {
+    return false;
+  }
+
   #runOptions(options?: Pick<AgentExecutionOptionsBase<unknown>, 'abortSignal'>) {
     // The Studio execution payload can supply models, tools and retry settings.
     // Only caller cancellation crosses the execution boundary.
@@ -166,6 +150,15 @@ class RagAgent extends Agent {
     super.stream(messages, this.#runOptions(options));
 }
 
-export function createRagAgent(retrieve: RetrieveForAgent = runtimeRetrieve, generation = loadGeneration) {
-  return new RagAgent(createRagModel(retrieve, generation));
+export function createRagAgent(
+  retrieve: RetrieveForAgent = runtimeRetrieve,
+  generation = loadGeneration,
+  report?: ReportEvidence,
+) {
+  const reportEvidence: ReportEvidence = diagnostic => {
+    if (report) report(diagnostic);
+    else agent.getMastraInstance()?.getLogger().info('RAG evidence selection', diagnostic);
+  };
+  const agent = new RagAgent(createRagModel(retrieve, generation, reportEvidence));
+  return agent;
 }
