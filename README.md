@@ -50,8 +50,18 @@ Após a autorização do modelo e da execução paga, o servidor usa
 uma chamada de embedding e até uma chamada de geração, com 768 tokens de
 saída e zero retries. O modelo propõe IDs das passagens delimitadas pelo
 servidor. O servidor aceita até oito passagens distintas e apresenta os
-originais com documento, artigo, posição e link oficial. Evidência para parte da pergunta é
-exibida com uma indicação explícita de cobertura parcial.
+originais com documento, artigo, posição e link oficial. A seleção dá prioridade
+aos pontos identificados pelo modelo e reaproveita passagens compartilhadas.
+Quando um ponto referencia somente dois caputs de dispositivos distintos, a
+seleção prioriza as duas regras. No orçamento restante, preserva também a última
+referência de um dispositivo quando a lista daquele ponto precisa ser cortada.
+
+O aviso de parcialidade aparece quando algum ponto fica sem passagem aceita ou
+quando uma referência é inválida. Se todos os pontos têm passagem aceita, o
+descarte de referências adicionais pelo limite fica registrado como
+`selection_limit` na telemetria. O status `supported` indica a presença de pelo
+menos uma referência validada para um ponto identificado pelo modelo. A
+completude semântica da resposta exige avaliação do texto das evidências.
 
 Configure `RAG_RETRIEVAL_TOP_K` no ambiente do servidor. O padrão é `5` quando a
 variável está ausente. Use `18` para o experimento de profundidade do Step K.
@@ -59,7 +69,9 @@ O agente lê a variável na inicialização e rejeita qualquer outro valor.
 Reinicie o servidor após mudar a configuração. O cliente usa a profundidade
 definida pelo servidor. O endpoint autenticado `POST /internal/rag/retrieve`
 continua aceitando seu próprio `topK` de 1 a 20. O [benchmark do Step J](eval/retrieval/step-j-report.md)
-documenta a recuperação e o volume de contexto nesses cortes.
+documenta a recuperação e o volume de contexto nesses cortes. O
+[relatório do Step K](eval/retrieval/step-k-report.md) registra a avaliação em
+produção com K=18 e os traces usados nas regressões do Step L.
 
 O evento `RAG evidence selection` registra `configuredTopK`, o ranking dos
 candidatos recuperados e as referências das passagens avaliadas e selecionadas.
