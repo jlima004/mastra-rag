@@ -25,22 +25,30 @@ import {
 } from '../src/mastra/storage/supabase-runtime-probe.ts';
 import { OpsError, withH11ReadonlyClient, type ReadonlyClientFactory } from './h11-ops-readonly.ts';
 
-const FIRST_SOURCE = 'br-anpd-res-18-2024';
-const FIRST_CALL_LIMIT = 1;
+const APPROVED_PLANS = {
+  'br-anpd-res-15-2024': { chunks: 40, measuredTokens: 9863, reservationTokens: 39452, batches: 1 },
+  'br-anpd-res-18-2024': { chunks: 25, measuredTokens: 5034, reservationTokens: 20136, batches: 1 },
+} as const;
+const MAX_PROVIDER_CALLS = 1;
+type ApprovedSource = keyof typeof APPROVED_PLANS;
+
+function isApprovedSource(sourceId: string): sourceId is ApprovedSource {
+  return Object.hasOwn(APPROVED_PLANS, sourceId);
+}
 
 type Command =
   | { kind: 'preflight' }
   | { kind: 'dry-run'; directory: string }
-  | { kind: 'execute'; directory: string; sourceId: typeof FIRST_SOURCE; maxProviderCalls: 1 };
+  | { kind: 'execute'; directory: string; sourceId: ApprovedSource; maxProviderCalls: 1 };
 
 export function parseH11Command(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === 'preflight') return { kind: 'preflight' };
   if (args.length === 2 && args[0] === 'dry-run' && directoryArg(args[1])) {
     return { kind: 'dry-run', directory: args[1] };
   }
-  if (args.length === 5 && args[0] === 'execute' && args[1] === FIRST_SOURCE && directoryArg(args[2]) &&
-      args[3] === '--confirm-paid-openai' && args[4] === '--max-provider-calls=1') {
-    return { kind: 'execute', directory: args[2], sourceId: FIRST_SOURCE, maxProviderCalls: FIRST_CALL_LIMIT };
+  if (args.length === 5 && args[0] === 'execute' && isApprovedSource(args[1]) && directoryArg(args[2]) &&
+      args[3] === '--confirm-paid-openai' && args[4] === `--max-provider-calls=${MAX_PROVIDER_CALLS}`) {
+    return { kind: 'execute', directory: args[2], sourceId: args[1], maxProviderCalls: MAX_PROVIDER_CALLS };
   }
   throw new OpsError('H11_COMMAND_INVALID');
 }
@@ -124,6 +132,9 @@ async function previewSnapshot(
   input: ValidatedIngestionInput,
   preflight: Awaited<ReturnType<typeof readPreflight>>,
 ) {
+  const { sourceId } = input.source;
+  if (!isApprovedSource(sourceId)) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
+  const approved = APPROVED_PLANS[sourceId];
   const catalog = prepareCatalog(input);
   const present = await readProjection(tx, catalog);
   const plan = prepareMeasuredEmbeddingPlan(createOpenAIEmbeddingProvider(),
@@ -143,6 +154,15 @@ async function previewSnapshot(
   }
   const publication = await readPublication(tx, catalog.document.document_id);
   const published = publication?.chunkSetId === catalog.set.chunk_set_id;
+  const chunks = catalog.chunks.length;
+  const measuredTokens = catalog.set.measured_total_tokens;
+  const missingChunks = chunks - present.size;
+  const matchesFullPlan = !published && missingChunks === approved.chunks &&
+    plan.totalTokens === approved.measuredTokens && plan.worstCaseTokenReservation === approved.reservationTokens &&
+    plan.batches.length === approved.batches;
+  const completeReplay = published && missingChunks === 0;
+  const approvedPlan = chunks === approved.chunks && measuredTokens === approved.measuredTokens &&
+    (matchesFullPlan || completeReplay);
   const { rows: [state] } = await tx.query<{ deleted: boolean; running: boolean; job_blocked: boolean }>(`
     SELECT EXISTS (SELECT 1 FROM rag.source WHERE source_id=$1 AND deleted_at IS NOT NULL)
         OR EXISTS (SELECT 1 FROM rag.document WHERE document_id=$2 AND deleted_at IS NOT NULL)
@@ -161,28 +181,25 @@ async function previewSnapshot(
     ...(state.running ? ['H11_JOB_RUNNING'] : []),
     ...(state.job_blocked ? ['E2_JOB_BLOCKED'] : []),
     ...(publication && !published ? ['H11_EXISTING_PUBLICATION'] : []),
+    ...(!approvedPlan ? ['H11_PLAN_MISMATCH'] : []),
   ];
-  const firstExecutionEligible = input.source.sourceId === FIRST_SOURCE;
-  const operationalCallLimit = firstExecutionEligible ? FIRST_CALL_LIMIT : 0;
   return {
-    sourceId: input.source.sourceId,
+    sourceId,
     documentId: catalog.document.document_id,
     chunkSetId: catalog.set.chunk_set_id,
     profile: 'S512',
     published,
-    chunks: catalog.chunks.length,
-    measuredTokens: catalog.set.measured_total_tokens,
-    missingChunks: catalog.chunks.length - present.size,
+    chunks,
+    measuredTokens,
+    missingChunks,
     missingTokens: plan.totalTokens,
     initialReservationTokens: plan.worstCaseTokenReservation,
     estimatedInitialMicroUsd: estimateH11EmbeddingCostMicroUsd(plan.totalTokens).toString(),
     estimatedReservationMicroUsd: estimateH11EmbeddingCostMicroUsd(plan.worstCaseTokenReservation).toString(),
     initialBatches: plan.batches.length,
     policyMaxCalls: plan.batches.length ? plan.batches.length + RAG_LIMITS.MAX_JOB_ATTEMPTS - 1 : 0,
-    operationalCallLimit,
-    firstExecutionEligible,
-    admission: blocked.length ? 'blocked' : pending.length ? 'pending'
-      : firstExecutionEligible ? 'eligible_for_confirmation' : 'outside_first_execution',
+    operationalCallLimit: MAX_PROVIDER_CALLS,
+    admission: blocked.length ? 'blocked' : pending.length ? 'pending' : 'eligible_for_confirmation',
     pending, blocked,
   };
 }
@@ -200,18 +217,12 @@ export async function runH11Operation(pool: Pool, args: readonly string[], signa
   if (command.kind !== 'execute') throw new OpsError('H11_COMMAND_INVALID');
   if (!hasOpenAIEmbeddingCredential()) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
 
-  const pins = MVP_EXPERIMENTAL_CORPUS.snapshots.filter(pin => pin.sourceId === FIRST_SOURCE);
-  const inputs = pins.map(pin => validateMvpSnapshot(command.directory, pin));
-  const documents = await readExecutePreview(pool, tx => readDocuments(tx, inputs));
-  const [first] = documents;
-  const firstBatch = !first.published && first.chunks === 25 && first.missingChunks === first.chunks &&
-    first.measuredTokens === 5034 && first.missingTokens === first.measuredTokens && first.initialReservationTokens === 20136 &&
-    first.initialBatches === command.maxProviderCalls;
-  const replay = first.published && first.missingChunks === 0;
-  if (first.admission !== 'eligible_for_confirmation' || (!firstBatch && !replay)) {
-    throw new OpsError('H11_EXECUTION_PREFLIGHT_BLOCKED');
-  }
-  return ingestValidatedDocument(pool, createOpenAIEmbeddingProvider({ allowPaidCalls: true }), inputs[0], {
+  const pin = MVP_EXPERIMENTAL_CORPUS.snapshots.find(pin => pin.sourceId === command.sourceId);
+  if (!pin) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
+  const input = validateMvpSnapshot(command.directory, pin);
+  const preview = await readExecutePreview(pool, async tx => previewSnapshot(tx, input, await readPreflight(tx)));
+  if (preview.admission !== 'eligible_for_confirmation') throw new OpsError('H11_EXECUTION_PREFLIGHT_BLOCKED');
+  return ingestValidatedDocument(pool, createOpenAIEmbeddingProvider({ allowPaidCalls: true }), input, {
     maxProviderCalls: command.maxProviderCalls, signal,
   });
 }

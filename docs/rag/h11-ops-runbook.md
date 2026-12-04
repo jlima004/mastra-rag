@@ -1,6 +1,6 @@
-# H11-OPS — Primeira ingestão vetorial controlada
+# H11-OPS — Ingestão vetorial controlada
 
-A CLI usa o catálogo E2, o perfil S512 e o endpoint fixo `POST https://api.openai.com/v1/embeddings` com `text-embedding-3-small`, 1536 dimensões e até 128 entradas. O primeiro comando pago aceita somente `br-anpd-res-18-2024`, com uma tentativa e zero retries. O responsável deve aprovar separadamente a credencial, a ativação e esta execução.
+A CLI usa o catálogo E2, o perfil S512 e o endpoint fixo `POST https://api.openai.com/v1/embeddings` com `text-embedding-3-small`, 1536 dimensões e até 128 entradas. O comando pago aceita `br-anpd-res-18-2024` e `br-anpd-res-15-2024`, com uma tentativa e zero retries por execução. O responsável deve aprovar separadamente a credencial, a ativação e a execução.
 
 ## Projeto OpenAI e credencial
 
@@ -37,20 +37,25 @@ env -u PGHOSTADDR PGSSLMODE=verify-full PGSSLROOTCERT="$H11_SUPABASE_CA_FILE" \
 
 O SQL confirma a conexão, a migração, as políticas, a projeção e a ausência de outro espaço ativo. O único resultado do postflight deve ser `chunks_te3s_1536_v1`, OpenAI, `text-embedding-3-small`, versão 1, 1536, `cosine`, `vector`, `active`. Em seguida rode novamente o preflight e o dry-run como `rag_app`.
 
-## Primeira execução paga
+## Execução paga
 
-Após autorização humana específica, confirme espaço `active`, credencial presente, orçamento disponível, ausência de tentativas ambíguas e Resolução 18 com **25 chunks ausentes**, **5.034 tokens**, **1 lote** e **20.136 tokens reservados**. A estimativa da chamada é **USD 0,00010068** e a da reserva é **USD 0,00040272**, antes do arredondamento em micro-USD.
+Após autorização humana específica, confirme espaço `active`, credencial presente, orçamento disponível, ausência de tentativas ambíguas e admissão `eligible_for_confirmation` no dry-run. Para um documento novo, confira os valores do plano aprovado.
+
+| Source ID | Chunks ausentes | Tokens medidos | Tokens de reserva | Lotes |
+| --- | ---: | ---: | ---: | ---: |
+| `br-anpd-res-18-2024` | 25 | 5.034 | 20.136 | 1 |
+| `br-anpd-res-15-2024` | 40 | 9.863 | 39.452 | 1 |
 
 ```sh
-npm run rag:h11:ops -- execute br-anpd-res-18-2024 "$H11_SNAPSHOT_DIR" \
+npm run rag:h11:ops -- execute br-anpd-res-15-2024 "$H11_SNAPSHOT_DIR" \
   --confirm-paid-openai --max-provider-calls=1
 ```
 
-A CLI refaz o preflight, e o E2 registra a reserva e a tentativa antes do dispatch. A reserva conserva a margem H11. Para esta operação o E2 termina após a primeira tentativa, mesmo diante de 429 ou 5xx. O processo pode falhar depois de enviar a requisição. Em caso de falha, inspecione o ledger antes de nova ação.
+A CLI refaz o preflight para o documento selecionado. Uma projeção parcial ou um plano divergente gera `H11_PLAN_MISMATCH`. Quando a publicação vigente corresponde ao snapshot e sua projeção está completa, a reexecução retorna `no_op` sem chamada à OpenAI. Em uma nova ingestão, o E2 registra a reserva e a tentativa antes do dispatch. A reserva conserva a margem H11. O E2 termina após a primeira tentativa, mesmo diante de 429 ou 5xx. Em caso de falha, inspecione o ledger antes de nova ação.
 
 ## Postflight e reconciliação
 
-- Confirme `published` no resultado e o mesmo `documentId`, `chunkSetId` e `jobId` no catálogo. Use o acesso de leitura aprovado para verificar `rag.ingestion_job` em `succeeded`, `rag.index_build` em `published` com `embedded_count=25` e um apontador `rag.document_publication` para o chunk set.
-- Confirme uma tentativa `succeeded` para o job em `rag.embedding_attempt`, com `attempt_number=1`, modelo por meio de `rag.embedding_reservation.model_id`, usage reportado e `reported_tokens <= reserved_tokens` da tentativa. A reserva deve estar fechada e manter o consumo contabilizado em `exposure_tokens` e `held_tokens`. Na projeção, conte 25 `vector_id` distintos do chunk set, todos em `public` e com `extensions.vector_dims(embedding)=1536`.
+- Confirme `published` no resultado e o mesmo `documentId`, `chunkSetId` e `jobId` no catálogo. Verifique `rag.ingestion_job` em `succeeded`, `rag.index_build` em `published` com `embedded_count` igual ao número aprovado de chunks e um apontador vigente em `rag.document_publication` para o chunk set.
+- Confirme uma tentativa `succeeded` para o job em `rag.embedding_attempt`, com `attempt_number=1`, modelo por meio de `rag.embedding_reservation.model_id`, usage reportado e `reported_tokens <= reserved_tokens` da tentativa. A reserva deve estar fechada e manter o consumo contabilizado em `exposure_tokens` e `held_tokens`. Conte 25 `vector_id` distintos para a Resolução 18 ou 40 para a Resolução 15, todos em `public` e com `extensions.vector_dims(embedding)=1536`.
 - Correlacione a janela UTC, projeto **Rag-Mastra**, chave provisionada, modelo e uso no painel de Usage da OpenAI quando seus registros estiverem atualizados. Se a atribuição permanecer incerta, suspenda o segundo documento. A confirmação exige evidência do provedor. [Painel de Usage](https://help.openai.com/en/articles/10478918-api-usage-dashboard).
 - Para timeout, abort, erro de persistência, resultado ambíguo ou overage, preserve o job e a tentativa. Não reenvie a primeira chamada. Compare usage e exposição preservada e encaminhe ao operador administrativo, que pode encerrar um claim expirado e reconciliar pelo E2 quando houver evidência de consumo confirmado. Dados do upstream, chave e arquivos privados ficam no ambiente operador. [Contrato E2](../specs/SPEC-rag-ingestion.md#116-e2-mvp-local-execution).

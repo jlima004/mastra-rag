@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TLSSocket } from 'node:tls';
 import { Client, type ClientConfig, type QueryConfig, type QueryResultRow } from 'pg';
+import { prepareCatalog } from '../src/mastra/rag/ingestion/catalog.ts';
 import type { Pool, Transaction } from '../src/mastra/rag/ingestion/database.ts';
+import { upsertProjection } from '../src/mastra/rag/ingestion/projection.ts';
+import { MVP_EXPERIMENTAL_CORPUS, validateMvpSnapshot } from '../src/mastra/rag/processing/mvp-corpus.ts';
 import { SUPABASE_PROJECT_REF } from '../src/mastra/storage/supabase-config.ts';
 import { RUNTIME_READONLY_PROBE_SQL } from '../src/mastra/storage/supabase-runtime-probe.ts';
 import { runH11Command } from './h11-ops.ts';
@@ -258,15 +261,16 @@ test('pinned corpus dry-run uses the protected boundary and preserves aggregate 
     document.sourceId, document.chunks, document.measuredTokens,
     document.initialReservationTokens, document.initialBatches, document.operationalCallLimit,
   ]), [
-    ['br-anpd-res-15-2024', 40, 9863, 39452, 1, 0],
+    ['br-anpd-res-15-2024', 40, 9863, 39452, 1, 1],
     ['br-anpd-res-18-2024', 25, 5034, 20136, 1, 1],
   ]);
+  assert.ok(result.documents.every(document => document.blocked.length === 0));
   assert.deepEqual(trace.sql.slice(0, 2), [BEGIN_H11_READONLY_SQL, VERIFY_H11_READONLY_SQL]);
   assert.equal(trace.sql.at(-1), 'COMMIT');
   assert.equal(trace.ended, true);
 });
 
-test('execute uses PgVector and durable writes, and frozen replay does not dispatch again', {
+test('execute publishes both approved documents through E2 and rejects partial plans before dispatch', {
   skip: !direct || !snapshots || process.env.H11_LOCAL_TEST_EXECUTE !== '1',
 }, async t => {
   assert.ok(snapshots);
@@ -280,21 +284,31 @@ test('execute uses PgVector and durable writes, and frozen replay does not dispa
   const space = await owner.query("UPDATE rag.embedding_space SET status='active' WHERE status='building' RETURNING space_id");
   assert.deepEqual(space.rows, [{ space_id: 'chunks_te3s_1536_v1' }]);
 
+  const approvals = [
+    { sourceId: 'br-anpd-res-18-2024', chunks: 25, tokens: 5034, reserved: 20136 },
+    { sourceId: 'br-anpd-res-15-2024', chunks: 40, tokens: 9863, reserved: 39452 },
+  ];
+  let approved = approvals[0];
   const transport = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
     assert.equal(url, 'https://api.openai.com/v1/embeddings');
     assert.equal(request.redirect, 'error');
     assert.equal(new Headers(request.headers).get('authorization'), 'Bearer h11-r2-synthetic-local-key');
     const body = await new Response(request.body).json();
-    assert.equal(body.input.length, 25);
+    assert.equal(body.input.length, approved.chunks);
     assert.equal(body.dimensions, 1536);
     const { rows } = await owner.query(`
       SELECT a.state, a.reserved_tokens, r.reserved_tokens AS reservation_tokens
         FROM rag.embedding_attempt a JOIN rag.embedding_reservation r USING (job_id)
-    `);
-    assert.deepEqual(rows, [{ state: 'started', reserved_tokens: 5034, reservation_tokens: 20136 }]);
+        JOIN rag.ingestion_job j USING (job_id)
+        WHERE j.source_id=$1
+    `, [approved.sourceId]);
+    assert.deepEqual(rows, [{ state: 'started', reserved_tokens: approved.tokens, reservation_tokens: approved.reserved }]);
     return Response.json({
-      object: 'list', model: 'text-embedding-3-small', usage: { prompt_tokens: 5034, total_tokens: 5034 },
-      data: Array.from({ length: 25 }, (_, index) => ({ object: 'embedding', index, embedding: Array(1536).fill(1) })),
+      object: 'list', model: 'text-embedding-3-small',
+      usage: { prompt_tokens: approved.tokens, total_tokens: approved.tokens },
+      data: Array.from({ length: approved.chunks }, (_, index) => ({
+        object: 'embedding', index, embedding: Array(1536).fill(approved.chunks),
+      })),
     });
   });
   process.env.OPENAI_API_KEY = 'h11-r2-synthetic-local-key';
@@ -324,11 +338,37 @@ test('execute uses PgVector and durable writes, and frozen replay does not dispa
     return { pool };
   };
 
-  const args = ['execute', 'br-anpd-res-18-2024', snapshots, '--confirm-paid-openai', '--max-provider-calls=1'];
   const options = { environment, createVectorStore, createClient: () => assert.fail('execute opened a read-only client') };
-  const first = await runH11Command(args, options);
-  assert.ok('outcome' in first);
-  assert.equal(first.outcome, 'published');
+  const args = (sourceId: string) => ['execute', sourceId, snapshots, '--confirm-paid-openai', '--max-provider-calls=1'];
+  const pin15 = MVP_EXPERIMENTAL_CORPUS.snapshots.find(pin => pin.sourceId === approvals[1].sourceId);
+  assert.ok(pin15);
+  const catalog15 = prepareCatalog(validateMvpSnapshot(snapshots, pin15));
+  const partialChunkId = catalog15.chunks[0].chunk_id;
+  await upsertProjection(owner, catalog15, [{ chunkId: partialChunkId }], [Array(1536).fill(1)]);
+  const partial = await runH11Command(['dry-run', snapshots], { environment, createClient: setup().createClient });
+  assert.ok('documents' in partial);
+  const preview15 = partial.documents.find(doc => doc.sourceId === pin15.sourceId);
+  assert.ok(preview15);
+  assert.equal(preview15.missingChunks, 39);
+  assert.equal(preview15.admission, 'blocked');
+  assert.deepEqual(preview15.blocked, ['H11_PLAN_MISMATCH']);
+  await assert.rejects(runH11Command(args(pin15.sourceId), options), { message: 'H11_EXECUTION_PREFLIGHT_BLOCKED' });
+  assert.equal(transport.mock.callCount(), 0);
+  await owner.query("DELETE FROM rag.chunks_te3s_1536_v1 WHERE namespace='public' AND vector_id=$1", [partialChunkId]);
+
+  sql.length = 0;
+  for (const plan of approvals) {
+    approved = plan;
+    const callsBefore = transport.mock.callCount();
+    const result = await runH11Command(args(plan.sourceId), options);
+    assert.ok('outcome' in result);
+    assert.equal(result.outcome, 'published');
+    assert.equal(transport.mock.callCount(), callsBefore + 1);
+    const replay = await runH11Command(args(plan.sourceId), options);
+    assert.ok('outcome' in replay);
+    assert.equal(replay.outcome, 'no_op');
+    assert.equal(transport.mock.callCount(), callsBefore + 1);
+  }
   // Trace explicit CLI and ingestion SQL after PgVector constructs its pool.
   assert.equal(sql[0], RUNTIME_READONLY_PROBE_SQL);
   assert.ok(sql.includes('BEGIN ISOLATION LEVEL READ COMMITTED'));
@@ -336,14 +376,12 @@ test('execute uses PgVector and durable writes, and frozen replay does not dispa
   assert.ok(sql.some(statement => /INSERT INTO rag.embedding_attempt/i.test(statement)));
   assert.ok(sql.some(statement => /INSERT INTO rag.document_publication/i.test(statement)));
   assert.ok(!sql.includes(BEGIN_H11_READONLY_SQL));
-  const replay = await runH11Command(args, options);
-  assert.ok('outcome' in replay);
-  assert.equal(replay.outcome, 'no_op');
-  assert.equal(transport.mock.callCount(), 1);
   const { rows } = await owner.query(`
     SELECT (SELECT count(*)::int FROM rag.embedding_attempt) AS attempts,
            (SELECT count(*)::int FROM rag.document_publication) AS publications,
-           (SELECT count(*)::int FROM rag.chunks_te3s_1536_v1) AS vectors
+           (SELECT count(*)::int FROM rag.chunks_te3s_1536_v1) AS vectors,
+           (SELECT count(*)::int FROM rag.chunks_te3s_1536_v1 WHERE (embedding::real[])[1] = 25) AS vectors18,
+           (SELECT count(*)::int FROM rag.chunks_te3s_1536_v1 WHERE (embedding::real[])[1] = 40) AS vectors15
   `);
-  assert.deepEqual(rows, [{ attempts: 1, publications: 1, vectors: 25 }]);
+  assert.deepEqual(rows, [{ attempts: 2, publications: 2, vectors: 65, vectors18: 25, vectors15: 40 }]);
 });
