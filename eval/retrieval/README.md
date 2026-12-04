@@ -36,7 +36,9 @@ Abra o trace de **RAG documental** em **Observability → Traces** e consulte
 os metadados do evento **RAG evidence selection**. O trace do agente oculta
 entrada e saída. O evento registra:
 
-- `retrieval` com os resultados retornados pelo retrieval até o top 5, na
+- `configuredTopK` com a profundidade do agente definida no ambiente do servidor,
+  `5` por padrão ou `18` para o experimento.
+- `retrieval` com os resultados retornados na profundidade configurada, na
   ordem original, com rank, score, IDs de chunk, fonte, documento, versão e
   artigos do chunk. `passageIds` associa o resultado aos trechos candidatos.
   Um resultado com citação inválida recebe `rejection: invalid_citation`.
@@ -47,11 +49,15 @@ entrada e saída. O evento registra:
 - `outcome` com o desfecho do turno e `generationUsage` com os totais
   reportados pelo provedor, quando disponíveis.
 
-Para medir Recall@5, compare a união de `retrieval[].articleIds` aos campos
-`gold` de [gold-v1](gold-v1.jsonl) e [gold-v2](gold-v2.jsonl). Compare os
+Para medir Recall@K, compare a união de `retrieval[].articleIds` nos primeiros K
+resultados com os campos `gold` de [gold-v1](gold-v1.jsonl) e
+[gold-v2](gold-v2.jsonl). Compare os
 chunks das passagens selecionadas com os mesmos artigos para inspecionar a
 seleção. Quando um chunk contém múltiplos artigos, confira os offsets da
 passagem antes de contar uma citação de artigo. O mapeamento por ponto
 reflete os pontos identificados pelo modelo e a validade das referências.
 A revisão da relevância e da completude continua necessária. Os testes locais
 simulam retrieval e geração com ambos os golds.
+
+Consulte a [avaliação de seleção do Step I](step-i-report.md) e o
+[benchmark de profundidade do Step J](step-j-report.md) para os resultados em produção.
