@@ -39,15 +39,18 @@ const command = [
   '--confirm-paid-openai', '--max-provider-calls=1',
 ];
 
-test('H11 CLI requires the frozen first source, the paid confirmation and the one-call cap', () => {
-  assert.deepEqual(parseH11Command(command), {
-    kind: 'execute', directory: '/private/example', sourceId: 'br-anpd-res-18-2024', maxProviderCalls: 1,
-  });
+test('H11 CLI requires an approved source, the paid confirmation and the one-call cap', () => {
+  for (const sourceId of ['br-anpd-res-15-2024', 'br-anpd-res-18-2024']) {
+    assert.deepEqual(parseH11Command(['execute', sourceId, ...command.slice(2)]), {
+      kind: 'execute', directory: '/private/example', sourceId, maxProviderCalls: 1,
+    });
+  }
   assert.deepEqual(parseH11Command(['preflight']), { kind: 'preflight' });
   assert.deepEqual(parseH11Command(['dry-run', '/private/example']),
     { kind: 'dry-run', directory: '/private/example' });
   for (const bad of [
-    ['execute', 'br-anpd-res-15-2024', ...command.slice(2)],
+    ['execute', 'br-anpd-res-99-2024', ...command.slice(2)],
+    ['execute', 'constructor', ...command.slice(2)],
     ['execute', 'https://arbitrary.invalid', ...command.slice(2)],
     command.slice(0, -1),
     [...command.slice(0, 3), command[4]],
@@ -208,8 +211,11 @@ test('dry-run reads both snapshots inside a single verified transaction without 
     validateSnapshot: syntheticSnapshot,
   });
   assert.ok('documents' in result);
-  assert.deepEqual(result.documents.map(doc => [doc.sourceId, doc.profile, doc.initialBatches, doc.operationalCallLimit]), [
-    ['br-anpd-res-15-2024', 'S512', 1, 0], ['br-anpd-res-18-2024', 'S512', 1, 1],
+  assert.deepEqual(result.documents.map(doc => [
+    doc.sourceId, doc.profile, doc.initialBatches, doc.operationalCallLimit, doc.admission, doc.blocked,
+  ]), [
+    ['br-anpd-res-15-2024', 'S512', 1, 1, 'blocked', ['H11_PLAN_MISMATCH']],
+    ['br-anpd-res-18-2024', 'S512', 1, 1, 'blocked', ['H11_PLAN_MISMATCH']],
   ]);
   assert.deepEqual(connection.events.slice(0, 10), [
     'connect', 'begin', 'verify', statementTimeout, idleTimeout,
