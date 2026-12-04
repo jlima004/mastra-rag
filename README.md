@@ -47,14 +47,23 @@ Após a autorização do modelo e da execução paga, o servidor usa
 `RAG_GENERATION_ENABLED=true`, `RAG_GENERATION_MODEL=openai/gpt-4.1-mini`,
 `OPENAI_API_KEY` e a configuração de embeddings de consulta do Step F
 (`RAG_QUERY_EMBEDDINGS_ENABLED=true`). Cada turno usa a pergunta mais recente,
-uma recuperação com `topK=5` e até uma chamada ao modelo, com 768 tokens de
-saída e zero retries. O modelo seleciona IDs de passagens delimitadas pelo
-servidor. O servidor recupera os originais e apresenta documento, artigo,
-posição da passagem e link oficial. Evidência para parte da pergunta é
+uma chamada de embedding e até uma chamada de geração, com 768 tokens de
+saída e zero retries. O modelo propõe IDs das passagens delimitadas pelo
+servidor. O servidor aceita até oito passagens distintas e apresenta os
+originais com documento, artigo, posição e link oficial. Evidência para parte da pergunta é
 exibida com uma indicação explícita de cobertura parcial.
 
-O evento `RAG evidence selection` registra o resultado e contagens agregadas de
-trechos, candidatos e seleções. Distingue falta de contexto (`no_context`),
+Configure `RAG_RETRIEVAL_TOP_K` no ambiente do servidor. O padrão é `5` quando a
+variável está ausente. Use `18` para o experimento de profundidade do Step K.
+O agente lê a variável na inicialização e rejeita qualquer outro valor.
+Reinicie o servidor após mudar a configuração. O cliente usa a profundidade
+definida pelo servidor. O endpoint autenticado `POST /internal/rag/retrieve`
+continua aceitando seu próprio `topK` de 1 a 20. O [benchmark do Step J](eval/retrieval/step-j-report.md)
+documenta a recuperação e o volume de contexto nesses cortes.
+
+O evento `RAG evidence selection` registra `configuredTopK`, o ranking dos
+candidatos recuperados e as referências das passagens avaliadas e selecionadas.
+Distingue falta de contexto (`no_context`),
 rejeição de evidência (`evidence_rejected`) e abstenção do modelo
 (`model_abstained`). A suíte local reproduz a ordem dos artigos recuperados
 para as [nove perguntas do Step F](eval/retrieval/gold-v1.jsonl) com passagens

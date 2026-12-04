@@ -10,7 +10,13 @@ import { GENERATION_INSTRUCTIONS, type GenerationUsage, loadGeneration } from '.
 export const RAG_AGENT_ID = 'rag';
 export const GENERATION_DISABLED = 'A geração de respostas RAG está desabilitada ou sem configuração autorizada.';
 const UNAVAILABLE = 'O agente RAG está temporariamente indisponível.';
-const TOP_K = 5;
+type RetrievalTopK = 5 | 18;
+
+function readRetrievalTopK(value = '5'): RetrievalTopK {
+  if (value === '5') return 5;
+  if (value === '18') return 18;
+  throw new Error('RAG_RETRIEVAL_TOP_K must be 5 or 18.');
+}
 
 type StreamModel = Extract<LanguageModel, { specificationVersion: 'v2' }>;
 type ModelCall = Parameters<StreamModel['doStream']>[0];
@@ -28,6 +34,7 @@ type Selection = Omit<ReturnType<typeof formatEvidence>, 'text'>;
 type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
   outcome: Selection['outcome'] | 'no_context' | 'disabled' | 'invalid_question' |
     'retrieval_failed' | 'generation_failed' | 'aborted';
+  configuredTopK: RetrievalTopK;
   retrieval: ReturnType<typeof prepareEvidence>['retrieval'];
   passages: { id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean }[];
   generationUsage?: GenerationUsage;
@@ -37,6 +44,7 @@ type ReportEvidence = (diagnostic: EvidenceDiagnostic) => void;
 function createRagModel(
   retrieve: RetrieveForAgent,
   generation: typeof loadGeneration,
+  topK: RetrievalTopK,
   report?: ReportEvidence,
 ) {
   const answer = async ({ prompt, abortSignal }: ModelCall, diagnostic: EvidenceDiagnostic) => {
@@ -44,7 +52,7 @@ function createRagModel(
     const lastUser = prompt.filter(message => message.role === 'user').at(-1);
     const question = lastUser?.content.length === 1 && lastUser.content[0].type === 'text'
       ? lastUser.content[0].text : undefined;
-    const request = parseRetrievalRequest({ query: question, topK: TOP_K });
+    const request = parseRetrievalRequest({ query: question, topK });
     try {
       const generate = generation();
       if (!generate) {
@@ -59,7 +67,7 @@ function createRagModel(
       diagnostic.outcome = 'retrieval_failed';
       signal.throwIfAborted();
       const response = await retrieve(request, signal);
-      const { trechos, byId, retrieval } = prepareEvidence(response.results.slice(0, TOP_K));
+      const { trechos, byId, retrieval } = prepareEvidence(response.results.slice(0, topK));
       diagnostic.retrieval = retrieval;
       diagnostic.passages = [...byId].map(([id, { chunkId, charStart, charEnd }]) =>
         ({ id, chunkId, charStart, charEnd, selected: false }));
@@ -91,7 +99,7 @@ function createRagModel(
 
   const run = async (options: ModelCall) => {
     const diagnostic: EvidenceDiagnostic = {
-      outcome: 'generation_failed', retrieval: [], passages: [],
+      outcome: 'generation_failed', configuredTopK: topK, retrieval: [], passages: [],
       points: [], selectedIds: [], rejectedReferences: [],
     };
     const text = await answer(options, diagnostic);
@@ -137,17 +145,20 @@ function createRagModel(
 class RagAgent extends Agent {
   readonly #prepareStep: NonNullable<AgentExecutionOptionsBase<unknown>['prepareStep']>;
 
-  constructor(retrieve: RetrieveForAgent, generation: typeof loadGeneration, report?: ReportEvidence) {
+  constructor(
+    retrieve: RetrieveForAgent, generation: typeof loadGeneration, topK: RetrievalTopK,
+    report?: ReportEvidence,
+  ) {
     super({
       id: RAG_AGENT_ID,
       name: 'RAG documental',
       instructions: GENERATION_INSTRUCTIONS,
-      model: createRagModel(retrieve, generation, report),
+      model: createRagModel(retrieve, generation, topK, report),
       maxRetries: 0,
       editor: false,
     });
     this.#prepareStep = ({ tracingContext }) => ({
-      model: createRagModel(retrieve, generation, diagnostic => {
+      model: createRagModel(retrieve, generation, topK, diagnostic => {
         tracingContext?.currentSpan?.createEventSpan({
           name: 'RAG evidence selection',
           type: SpanType.GENERIC,
@@ -188,6 +199,7 @@ export function createRagAgent(
   retrieve: RetrieveForAgent = runtimeRetrieve,
   generation = loadGeneration,
   report?: ReportEvidence,
+  environment = process.env,
 ) {
-  return new RagAgent(retrieve, generation, report);
+  return new RagAgent(retrieve, generation, readRetrievalTopK(environment.RAG_RETRIEVAL_TOP_K), report);
 }

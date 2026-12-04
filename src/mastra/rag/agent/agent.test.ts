@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { RequestContext } from '@mastra/core/request-context';
 import { createRagAgent, GENERATION_DISABLED } from './agent.ts';
 import { INSUFFICIENT_CONTEXT, PARTIAL_CONTEXT } from './evidence.ts';
 import { GENERATION_INSTRUCTIONS, loadGeneration, MAX_COMPLETION_TOKENS, MAX_EXCERPTS } from './generation.ts';
@@ -44,6 +45,63 @@ function hit(article: number, rank: number, text = passages[article]) {
     },
   };
 }
+
+test('uses the server depth for generate and stream and reports all retrieved candidates', async t => {
+  for (const [value, expected] of [[undefined, 5], ['5', 5], ['18', 18]] as const) {
+    await t.test(value ?? 'default', async () => {
+      const results = Array.from({ length: expected }, (_, i) => hit(3, i + 1, `Regra sintética ${i + 1}.`));
+      results[expected - 2].citation.articleIds = [];
+      const diagnostics: Parameters<NonNullable<Parameters<typeof createRagAgent>[2]>>[0][] = [];
+      let retrievals = 0;
+      let generations = 0;
+      const environment = { RAG_RETRIEVAL_TOP_K: value };
+      const agent = createRagAgent(async request => {
+        retrievals++;
+        assert.equal(request.topK, expected);
+        return { spaceId, status: 'ok', results };
+      }, () => async ({ trechos }) => {
+        generations++;
+        const candidates = trechos.flatMap(item => item.passagens);
+        assert.equal(candidates.length, expected - 1);
+        assert.equal(candidates.at(-1)?.texto, results.at(-1)?.text);
+        const selected = [...candidates].reverse().map(item => item.id);
+        return { output: { pontos: [{ ponto: 'Regras', passagens: selected }] } };
+      }, diagnostic => diagnostics.push(diagnostic), environment);
+
+      environment.RAG_RETRIEVAL_TOP_K = value === '18' ? '5' : '18';
+      const requestContext = new RequestContext();
+      requestContext.set('RAG_RETRIEVAL_TOP_K', value === '18' ? '5' : '18');
+      requestContext.set('topK', 1);
+      const options = { requestContext, topK: 1, maxSteps: 5, modelSettings: { maxRetries: 5 } };
+
+      const generated = await agent.generate('Quais são as regras?', options);
+      assert.equal(retrievals, 1);
+      assert.equal(generations, 1);
+      const streamed = await agent.stream('Quais são as regras?', options);
+      for (const text of [generated.text, await streamed.text]) {
+        assert.ok(text.includes(`Regra sintética ${expected}`));
+        assert.equal(text.split(source).length - 1, Math.min(MAX_EXCERPTS, expected - 1));
+      }
+      assert.equal(retrievals, 2);
+      assert.equal(generations, 2);
+      assert.equal(diagnostics.length, 2);
+      for (const diagnostic of diagnostics) {
+        assert.equal(diagnostic.configuredTopK, expected);
+        assert.deepEqual(diagnostic.retrieval.map(({ rank, chunkId, score }) => ({ rank, chunkId, score })),
+          results.map(({ rank, chunkId, score }) => ({ rank, chunkId, score })));
+        assert.equal(diagnostic.retrieval[expected - 2].rejection, 'invalid_citation');
+        assert.equal(diagnostic.selectedIds.length, Math.min(MAX_EXCERPTS, expected - 1));
+      }
+    });
+  }
+});
+
+test('rejects unsupported or malformed server depths during agent creation', () => {
+  for (const value of ['', '0', '-1', '4', '6', '10', '19', '21', ' 18', '18.0', '1.8e1', '018', 'abc']) {
+    assert.throws(() => createRagAgent(undefined, undefined, undefined, { RAG_RETRIEVAL_TOP_K: value }),
+      { message: 'RAG_RETRIEVAL_TOP_K must be 5 or 18.' });
+  }
+});
 
 // Article order from the Step F production evaluation. The passage bodies
 // above and the selector below are synthetic. The IRPF control also had two
@@ -201,7 +259,8 @@ test('empty retrieval abstains without calling generation and logs no context', 
   }, diagnostic => diagnostics.push(diagnostic));
   assert.equal((await agent.generate('Qual é o artigo?')).text, INSUFFICIENT_CONTEXT);
   assert.deepEqual(diagnostics, [{
-    outcome: 'no_context', retrieval: [], passages: [], points: [], selectedIds: [], rejectedReferences: [],
+    outcome: 'no_context', configuredTopK: 5, retrieval: [], passages: [], points: [], selectedIds: [],
+    rejectedReferences: [],
   }]);
 });
 
