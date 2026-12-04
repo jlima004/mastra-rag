@@ -34,18 +34,31 @@ local, substituindo `<TOKEN>` pelo token privado, e escolha **RAG documental**.
 Com a configuração padrão, o chat informa que a geração está desabilitada sem
 consultar a base nem enviar a pergunta a um provedor.
 
-Após a autorização do modelo e da execução paga, o servidor usa
-`RAG_GENERATION_ENABLED=true`, `RAG_GENERATION_MODEL=openai/<modelo-aprovado>`,
-`OPENAI_API_KEY` e a configuração de embeddings de consulta do Step F
-(`RAG_QUERY_EMBEDDINGS_ENABLED=true`). O modelo informado precisa suportar Chat
-Completions com Structured Outputs. A pergunta mais recente é tratada de forma
-independente a cada turno. O agente faz uma recuperação com `topK=5` e, quando
-há contexto, uma chamada ao modelo com até 768 tokens de saída. A resposta
-apresenta passagens literais com documento, artigo e link para a fonte oficial.
-Quando não há evidência suficiente, o agente informa a insuficiência do contexto.
+O agente informa ao Studio que opera sem memória (`supportsMemory: false`).
+No cliente empacotado com Mastra 1.39.0, o chat padrão usa
+`POST /api/agents/rag/stream` para esse agente. Isso funciona mesmo quando
+Agent Signals está habilitado no cliente. O Mastra também lê
+`MASTRA_AGENT_SIGNALS=false` ao servir o HTML do Studio, como opção global.
+Em um Studio servido por outro processo, a variável do servidor da API não
+configura o cliente. A detecção por agente usa os metadados da API e mantém
+as autenticações do Studio e da API.
 
-A suíte local reutiliza as [nove perguntas do Step F](eval/retrieval/gold-v1.jsonl)
-com passagens e provedores simulados.
+Após a autorização do modelo e da execução paga, o servidor usa
+`RAG_GENERATION_ENABLED=true`, `RAG_GENERATION_MODEL=openai/gpt-4.1-mini`,
+`OPENAI_API_KEY` e a configuração de embeddings de consulta do Step F
+(`RAG_QUERY_EMBEDDINGS_ENABLED=true`). Cada turno usa a pergunta mais recente,
+uma recuperação com `topK=5` e até uma chamada ao modelo, com 768 tokens de
+saída e zero retries. O modelo seleciona IDs de passagens delimitadas pelo
+servidor. O servidor recupera os originais e apresenta documento, artigo,
+posição da passagem e link oficial. Evidência para parte da pergunta é
+exibida com uma indicação explícita de cobertura parcial.
+
+O evento `RAG evidence selection` registra o resultado e contagens agregadas de
+trechos, candidatos e seleções. Distingue falta de contexto (`no_context`),
+rejeição de evidência (`evidence_rejected`) e abstenção do modelo
+(`model_abstained`). A suíte local reproduz a ordem dos artigos recuperados
+para as [nove perguntas do Step F](eval/retrieval/gold-v1.jsonl) com passagens
+e provedores simulados.
 
 ## Connecting the Supabase database (server only)
 

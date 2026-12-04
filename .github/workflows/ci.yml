@@ -147,9 +147,16 @@ jobs:
             http://127.0.0.1:4122/internal/rag/retrieve)
           test "$retrieval_disabled_status" = '503'
 
+          agent_base='http://127.0.0.1:4122/api/agents/rag'
+          curl --silent --fail --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" "$agent_base" |
+            node -e "const assert = require('node:assert/strict'); const fs = require('node:fs'); assert.equal(JSON.parse(fs.readFileSync(0, 'utf8')).supportsMemory, false);"
+          subscribe_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" --request POST "$agent_base/threads/subscribe")
+          test "$subscribe_status" = '404'
+
           agent_request='{"messages":"Como deve ser formalizada a indicação do encarregado?"}'
           for endpoint in generate stream; do
-            agent_url="http://127.0.0.1:4122/api/agents/rag/${endpoint}"
+            agent_url="$agent_base/${endpoint}"
             agent_unauth_status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
               --header 'Content-Type: application/json' --data "$agent_request" "$agent_url")
             test "$agent_unauth_status" = '401'
