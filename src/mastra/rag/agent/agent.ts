@@ -1,10 +1,11 @@
 import { Agent, type AgentExecutionOptionsBase } from '@mastra/core/agent';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
 import type { LanguageModel, MastraModelConfig } from '@mastra/core/llm';
+import { SpanType } from '@mastra/core/observability';
 import { parseRetrievalRequest, retrievePublishedChunks } from '../retrieval/retrieve.ts';
 import { loadRetrievalDependencies } from '../retrieval/runtime.ts';
 import { formatEvidence, INSUFFICIENT_CONTEXT, prepareEvidence } from './evidence.ts';
-import { GENERATION_INSTRUCTIONS, loadGeneration } from './generation.ts';
+import { GENERATION_INSTRUCTIONS, type GenerationUsage, loadGeneration } from './generation.ts';
 
 export const RAG_AGENT_ID = 'rag';
 export const GENERATION_DISABLED = 'A geração de respostas RAG está desabilitada ou sem configuração autorizada.';
@@ -23,60 +24,82 @@ type RetrieveForAgent = (request: RetrievalRequest, signal: AbortSignal) =>
 const runtimeRetrieve: RetrieveForAgent = (request, signal) =>
   retrievePublishedChunks({ ...loadRetrievalDependencies(), request, signal, namespace: 'public' });
 
-type EvidenceDiagnostic = {
-  outcome: ReturnType<typeof formatEvidence>['outcome'] | 'no_context';
-  hits: number;
-  candidates: number;
-  rejectedHits: number;
-  acceptedSelections: number;
-  rejectedSelections: number;
+type Selection = Omit<ReturnType<typeof formatEvidence>, 'text'>;
+type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
+  outcome: Selection['outcome'] | 'no_context' | 'disabled' | 'invalid_question' |
+    'retrieval_failed' | 'generation_failed' | 'aborted';
+  retrieval: ReturnType<typeof prepareEvidence>['retrieval'];
+  passages: { id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean }[];
+  generationUsage?: GenerationUsage;
 };
 type ReportEvidence = (diagnostic: EvidenceDiagnostic) => void;
 
 function createRagModel(
   retrieve: RetrieveForAgent,
   generation: typeof loadGeneration,
-  report: ReportEvidence,
+  report?: ReportEvidence,
 ) {
-  const usage = { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined };
-  const answer = async ({ prompt, abortSignal }: ModelCall) => {
+  const answer = async ({ prompt, abortSignal }: ModelCall, diagnostic: EvidenceDiagnostic) => {
     const signal = abortSignal ?? new AbortController().signal;
     const lastUser = prompt.filter(message => message.role === 'user').at(-1);
     const question = lastUser?.content.length === 1 && lastUser.content[0].type === 'text'
       ? lastUser.content[0].text : undefined;
     const request = parseRetrievalRequest({ query: question, topK: TOP_K });
-    let text: string;
     try {
       const generate = generation();
-      if (!generate) text = GENERATION_DISABLED;
-      else if (!request) text = 'Envie uma pergunta de texto com até 1.000 caracteres.';
-      else {
-        signal.throwIfAborted();
-        const response = await retrieve(request, signal);
-        const hits = response.results.slice(0, TOP_K);
-        signal.throwIfAborted();
-        const { trechos, byId, rejectedHits } = prepareEvidence(hits);
-        const result = byId.size
-          ? formatEvidence(await generate({ pergunta: request.query, trechos }, signal), byId)
-          : {
-              outcome: rejectedHits > 0 ? 'evidence_rejected' as const : 'no_context' as const,
-              acceptedSelections: 0,
-              rejectedSelections: 0,
-              text: INSUFFICIENT_CONTEXT,
-            };
-        signal.throwIfAborted();
-        const { text: answerText, ...counts } = result;
-        report({ ...counts, hits: hits.length, candidates: byId.size, rejectedHits });
-        text = answerText;
+      if (!generate) {
+        diagnostic.outcome = 'disabled';
+        return GENERATION_DISABLED;
       }
-    } catch {
+      if (!request) {
+        diagnostic.outcome = 'invalid_question';
+        return 'Envie uma pergunta de texto com até 1.000 caracteres.';
+      }
+
+      diagnostic.outcome = 'retrieval_failed';
       signal.throwIfAborted();
-      text = UNAVAILABLE;
+      const response = await retrieve(request, signal);
+      const { trechos, byId, retrieval } = prepareEvidence(response.results.slice(0, TOP_K));
+      diagnostic.retrieval = retrieval;
+      diagnostic.passages = [...byId].map(([id, { chunkId, charStart, charEnd }]) =>
+        ({ id, chunkId, charStart, charEnd, selected: false }));
+      signal.throwIfAborted();
+      if (!byId.size) {
+        diagnostic.outcome = retrieval.length ? 'evidence_rejected' : 'no_context';
+        return INSUFFICIENT_CONTEXT;
+      }
+
+      diagnostic.outcome = 'generation_failed';
+      const { output, usage } = await generate({ pergunta: request.query, trechos }, signal);
+      diagnostic.generationUsage = usage;
+      signal.throwIfAborted();
+      const { text, ...selection } = formatEvidence(output, byId);
+      Object.assign(diagnostic, selection);
+      const selected = new Set(selection.selectedIds);
+      for (const passage of diagnostic.passages) passage.selected = selected.has(passage.id);
+      return text;
+    } catch {
+      if (signal.aborted) {
+        diagnostic.outcome = 'aborted';
+        signal.throwIfAborted();
+      }
+      return UNAVAILABLE;
+    } finally {
+      report?.(diagnostic);
     }
-    return text;
+  };
+
+  const run = async (options: ModelCall) => {
+    const diagnostic: EvidenceDiagnostic = {
+      outcome: 'generation_failed', retrieval: [], passages: [],
+      points: [], selectedIds: [], rejectedReferences: [],
+    };
+    const text = await answer(options, diagnostic);
+    const { inputTokens, outputTokens, totalTokens } = diagnostic.generationUsage ?? {};
+    return { text, usage: { inputTokens, outputTokens, totalTokens } };
   };
   const doStream: StreamModel['doStream'] = async options => {
-    const text = await answer(options);
+    const { text, usage } = await run(options);
     return {
       stream: new ReadableStream<StreamPart>({
         start(controller) {
@@ -99,8 +122,9 @@ function createRagModel(
     modelId: 'evidencias-documentais',
     supportedUrls: {},
     async doGenerate(options: ModelCall) {
+      const { text, usage } = await run(options);
       return {
-        content: [{ type: 'text' as const, text: await answer(options) }],
+        content: [{ type: 'text' as const, text }],
         finishReason: 'stop' as const,
         warnings: [],
         usage,
@@ -111,18 +135,27 @@ function createRagModel(
 }
 
 class RagAgent extends Agent {
-  readonly #ragModel: ReturnType<typeof createRagModel>;
+  readonly #prepareStep: NonNullable<AgentExecutionOptionsBase<unknown>['prepareStep']>;
 
-  constructor(model: ReturnType<typeof createRagModel>) {
+  constructor(retrieve: RetrieveForAgent, generation: typeof loadGeneration, report?: ReportEvidence) {
     super({
       id: RAG_AGENT_ID,
       name: 'RAG documental',
       instructions: GENERATION_INSTRUCTIONS,
-      model,
+      model: createRagModel(retrieve, generation, report),
       maxRetries: 0,
       editor: false,
     });
-    this.#ragModel = model;
+    this.#prepareStep = ({ tracingContext }) => ({
+      model: createRagModel(retrieve, generation, diagnostic => {
+        tracingContext?.currentSpan?.createEventSpan({
+          name: 'RAG evidence selection',
+          type: SpanType.GENERIC,
+          metadata: diagnostic,
+        });
+        report?.(diagnostic);
+      }),
+    });
   }
 
   // @mastra/server exposes this capability to Studio. A stateless agent uses
@@ -136,7 +169,8 @@ class RagAgent extends Agent {
     // Only caller cancellation crosses the execution boundary.
     return {
       abortSignal: options?.abortSignal,
-      model: this.#ragModel,
+      tracingOptions: { hideInput: true, hideOutput: true },
+      prepareStep: this.#prepareStep,
       maxSteps: 1,
       modelSettings: { maxRetries: 0 },
       maxProcessorRetries: 0,
@@ -155,10 +189,5 @@ export function createRagAgent(
   generation = loadGeneration,
   report?: ReportEvidence,
 ) {
-  const reportEvidence: ReportEvidence = diagnostic => {
-    if (report) report(diagnostic);
-    else agent.getMastraInstance()?.getLogger().info('RAG evidence selection', diagnostic);
-  };
-  const agent = new RagAgent(createRagModel(retrieve, generation, reportEvidence));
-  return agent;
+  return new RagAgent(retrieve, generation, report);
 }

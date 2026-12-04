@@ -29,3 +29,29 @@ Falhas ambíguas mantêm a exposição reservada. Se o processo cair antes de
 registrar o desfecho, a tentativa permanece `started` com reserva aberta.
 Após confirmar o encerramento da execução, o operador pode fechar a reserva
 e usar a reconciliação do ledger com evidência autorizada de consumo.
+
+## Diagnóstico por turno no Studio
+
+Abra o trace de **RAG documental** em **Observability → Traces** e consulte
+os metadados do evento **RAG evidence selection**. O trace do agente oculta
+entrada e saída. O evento registra:
+
+- `retrieval` com os resultados retornados pelo retrieval até o top 5, na
+  ordem original, com rank, score, IDs de chunk, fonte, documento, versão e
+  artigos do chunk. `passageIds` associa o resultado aos trechos candidatos.
+  Um resultado com citação inválida recebe `rejection: invalid_citation`.
+- `passages` com IDs, chunks e offsets das passagens, além da indicação de
+  seleção. `points` associa cada ponto numerado às passagens aceitas e indica
+  pontos sem referência válida. `rejectedReferences` identifica associações
+  descartadas por referência inválida ou pelo limite de passagens.
+- `outcome` com o desfecho do turno e `generationUsage` com os totais
+  reportados pelo provedor, quando disponíveis.
+
+Para medir Recall@5, compare a união de `retrieval[].articleIds` aos campos
+`gold` de [gold-v1](gold-v1.jsonl) e [gold-v2](gold-v2.jsonl). Compare os
+chunks das passagens selecionadas com os mesmos artigos para inspecionar a
+seleção. Quando um chunk contém múltiplos artigos, confira os offsets da
+passagem antes de contar uma citação de artigo. O mapeamento por ponto
+reflete os pontos identificados pelo modelo e a validade das referências.
+A revisão da relevância e da completude continua necessária. Os testes locais
+simulam retrieval e geração com ambos os golds.
