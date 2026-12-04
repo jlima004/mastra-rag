@@ -2,7 +2,7 @@ import type { retrievePublishedChunks } from '../retrieval/retrieve.ts';
 import { type EvidenceInput, MAX_EXCERPTS } from './generation.ts';
 
 export const INSUFFICIENT_CONTEXT = 'O contexto recuperado é insuficiente para responder à pergunta.';
-export const PARTIAL_CONTEXT = 'Resposta parcial. As passagens citadas sustentam apenas parte da pergunta. O contexto disponível não fundamenta os demais pontos.';
+export const PARTIAL_CONTEXT = 'Resposta parcial. Há pontos identificados ou referências propostas sem sustentação documental validada.';
 
 type RetrievalResult = Awaited<ReturnType<typeof retrievePublishedChunks>>['results'][number];
 
@@ -26,16 +26,20 @@ function citationLabel(hit: RetrievalResult) {
   return `**${escapeMarkdown(title)}** · ${escapeMarkdown(label)} · [Fonte oficial](<${url.href}>)`;
 }
 
+type Passage = { chunkId: string; charStart: number; charEnd: number; rendered: string; key: string };
+
 export function prepareEvidence(hits: RetrievalResult[]) {
   const trechos: EvidenceInput['trechos'] = [];
-  const byId = new Map<number, string>();
-  let rejectedHits = 0;
+  const byId = new Map<number, Passage>();
+  const retrieval = [];
   for (const hit of hits) {
     const citation = citationLabel(hit);
-    if (!citation) {
-      rejectedHits++;
-      continue;
-    }
+    const { chunkId, rank, score } = hit;
+    const { documentId, sourceId, versionId, articleIds } = hit.citation;
+    const passageIds: number[] = [];
+    retrieval.push({ chunkId, rank, score, documentId, sourceId, versionId, articleIds, passageIds,
+      rejection: citation ? undefined : 'invalid_citation' as const });
+    if (!citation) continue;
 
     // Normalization separates document blocks with blank lines. Keep each whole
     // block and its original UTF-16 offsets, including blocks longer than 420 chars.
@@ -49,42 +53,67 @@ export function prepareEvidence(hits: RetrievalResult[]) {
       if (!texto) continue;
 
       const id = byId.size + 1;
-      byId.set(id, `> “${escapeMarkdown(texto)}”\n\n${citation} · passagem ${start}–${start + texto.length}`);
+      const end = start + texto.length;
+      const rendered = `> “${escapeMarkdown(texto)}”\n\n${citation} · passagem ${start}–${end}`;
+      byId.set(id, { chunkId, charStart: start, charEnd: end, rendered,
+        key: JSON.stringify([documentId, versionId, start, end]) });
+      passageIds.push(id);
       passagens.push({ id, texto });
     }
     if (passagens.length) trechos.push({ passagens });
   }
-  return { trechos, byId, rejectedHits };
+  return { trechos, byId, retrieval };
 }
 
-export function formatEvidence(output: unknown, byId: ReadonlyMap<number, string>) {
-  const abstain = (outcome: 'model_abstained' | 'evidence_rejected', rejectedSelections: number) =>
-    ({ outcome, rejectedSelections, acceptedSelections: 0, text: INSUFFICIENT_CONTEXT });
+function isPoint(value: unknown): value is { ponto: string; passagens: unknown[] } {
+  return !!value && typeof value === 'object' && Object.keys(value).length === 2 &&
+    'ponto' in value && typeof value.ponto === 'string' && value.ponto.trim().length > 0 &&
+    'passagens' in value && Array.isArray(value.passagens);
+}
 
-  if (!output || typeof output !== 'object' || Object.keys(output).length !== 2 ||
-      !('cobertura' in output) || !('passagens' in output) || !Array.isArray(output.passagens)) {
-    return abstain('evidence_rejected', 0);
+export function formatEvidence(output: unknown, byId: ReadonlyMap<number, Passage>) {
+  const selected = new Map<string, number>();
+  const points: { point: number; passageIds: number[]; status: 'supported' | 'unsupported' }[] = [];
+  const rejectedReferences: {
+    point: number; reference: number; passageId?: number; reason: 'unknown_passage' | 'selection_limit';
+  }[] = [];
+  const modelPoints = output && typeof output === 'object' && Object.keys(output).length === 1 &&
+    'pontos' in output ? output.pontos : undefined;
+
+  if (Array.isArray(modelPoints) && modelPoints.every(isPoint)) {
+    for (const [index, { passagens }] of modelPoints.entries()) {
+      const point = index + 1;
+      const passageIds = new Set<number>();
+      for (const [position, value] of passagens.entries()) {
+        const id = typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+        const passage = id === undefined ? undefined : byId.get(id);
+        if (!passage || id === undefined) {
+          rejectedReferences.push({ point, reference: position + 1, reason: 'unknown_passage' });
+          continue;
+        }
+        const existing = selected.get(passage.key);
+        if (existing !== undefined) passageIds.add(existing);
+        else if (selected.size === MAX_EXCERPTS) {
+          rejectedReferences.push({ point, reference: position + 1, passageId: id, reason: 'selection_limit' });
+        } else {
+          selected.set(passage.key, id);
+          passageIds.add(id);
+        }
+      }
+      points.push({ point, passageIds: [...passageIds], status: passageIds.size ? 'supported' : 'unsupported' });
+    }
+  } else {
+    return { outcome: 'evidence_rejected' as const, points, selectedIds: [], rejectedReferences, text: INSUFFICIENT_CONTEXT };
   }
-  const { cobertura, passagens } = output;
-  if (cobertura === 'nenhuma' && passagens.length === 0) return abstain('model_abstained', 0);
-  if (cobertura !== 'completa' && cobertura !== 'parcial') return abstain('evidence_rejected', passagens.length);
 
-  const selected = new Set<string>();
-  let rejectedSelections = 0;
-  for (const id of passagens) {
-    const original = Number.isSafeInteger(id) ? byId.get(id) : undefined;
-    if (original && selected.has(original)) continue;
-    if (!original || selected.size >= MAX_EXCERPTS) rejectedSelections++;
-    else selected.add(original);
-  }
-  if (!selected.size) return abstain('evidence_rejected', rejectedSelections);
-
-  const partial = cobertura === 'parcial' || rejectedSelections > 0;
-  const text = [...selected].join('\n\n');
+  const selectedIds = [...selected.values()];
+  const partial = points.some(point => point.status === 'unsupported') || rejectedReferences.length > 0;
+  const modelAbstained = !selectedIds.length && rejectedReferences.length === 0;
+  const outcome = selectedIds.length ? (partial ? 'partial' : 'answered')
+    : modelAbstained ? 'model_abstained' : 'evidence_rejected';
+  const text = selectedIds.map(id => byId.get(id)!.rendered).join('\n\n');
   return {
-    outcome: partial ? 'partial' as const : 'answered' as const,
-    rejectedSelections,
-    acceptedSelections: selected.size,
-    text: partial ? `${PARTIAL_CONTEXT}\n\n${text}` : text,
+    outcome, points, selectedIds, rejectedReferences,
+    text: !selectedIds.length ? INSUFFICIENT_CONTEXT : partial ? `${PARTIAL_CONTEXT}\n\n${text}` : text,
   };
 }
