@@ -26,7 +26,10 @@ function citationLabel(hit: RetrievalResult) {
   return `**${escapeMarkdown(title)}** · ${escapeMarkdown(label)} · [Fonte oficial](<${url.href}>)`;
 }
 
-type Passage = { chunkId: string; charStart: number; charEnd: number; rendered: string; key: string };
+type Passage = {
+  chunkId: string; charStart: number; charEnd: number; rendered: string; key: string;
+  provision: string; articleOpening: boolean;
+};
 
 export function prepareEvidence(hits: RetrievalResult[]) {
   const trechos: EvidenceInput['trechos'] = [];
@@ -56,7 +59,9 @@ export function prepareEvidence(hits: RetrievalResult[]) {
       const end = start + texto.length;
       const rendered = `> “${escapeMarkdown(texto)}”\n\n${citation} · passagem ${start}–${end}`;
       byId.set(id, { chunkId, charStart: start, charEnd: end, rendered,
-        key: JSON.stringify([documentId, versionId, start, end]) });
+        key: JSON.stringify([documentId, versionId, start, end]),
+        provision: JSON.stringify([documentId, articleIds]),
+        articleOpening: /^Art\.\s*\d/.test(texto) });
       passageIds.push(id);
       passagens.push({ id, texto });
     }
@@ -80,34 +85,75 @@ export function formatEvidence(output: unknown, byId: ReadonlyMap<number, Passag
   const modelPoints = output && typeof output === 'object' && Object.keys(output).length === 1 &&
     'pontos' in output ? output.pontos : undefined;
 
-  if (Array.isArray(modelPoints) && modelPoints.every(isPoint)) {
-    for (const [index, { passagens }] of modelPoints.entries()) {
-      const point = index + 1;
-      const passageIds = new Set<number>();
-      for (const [position, value] of passagens.entries()) {
-        const id = typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
-        const passage = id === undefined ? undefined : byId.get(id);
-        if (!passage || id === undefined) {
-          rejectedReferences.push({ point, reference: position + 1, reason: 'unknown_passage' });
-          continue;
-        }
-        const existing = selected.get(passage.key);
-        if (existing !== undefined) passageIds.add(existing);
-        else if (selected.size === MAX_EXCERPTS) {
-          rejectedReferences.push({ point, reference: position + 1, passageId: id, reason: 'selection_limit' });
-        } else {
-          selected.set(passage.key, id);
-          passageIds.add(id);
-        }
-      }
-      points.push({ point, passageIds: [...passageIds], status: passageIds.size ? 'supported' : 'unsupported' });
-    }
-  } else {
+  if (!Array.isArray(modelPoints) || !modelPoints.every(isPoint)) {
     return { outcome: 'evidence_rejected' as const, points, selectedIds: [], rejectedReferences, text: INSUFFICIENT_CONTEXT };
   }
 
-  const selectedIds = [...selected.values()];
-  const partial = points.some(point => point.status === 'unsupported') || rejectedReferences.length > 0;
+  const references = modelPoints.map(({ passagens }) => passagens.map(value => {
+    const id = typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+    const passage = id === undefined ? undefined : byId.get(id);
+    return id !== undefined && passage ? { id, ...passage } : undefined;
+  }));
+  type Candidate = Passage & { id: number };
+  const candidates = references.map(refs => {
+    const distinct = new Map<string, Candidate>();
+    for (const ref of refs) {
+      if (ref && !distinct.has(ref.key)) distinct.set(ref.key, ref);
+    }
+    return [...distinct.values()];
+  });
+  const select = (candidate: Candidate) => {
+    if (selected.size < MAX_EXCERPTS && !selected.has(candidate.key)) {
+      selected.set(candidate.key, candidate.id);
+    }
+  };
+
+  for (const group of candidates) {
+    const [first, second] = group;
+    if (!first) continue;
+    // Two article openings cited together can state separate rules for one point.
+    if (group.length === 2 && first.articleOpening && second.articleOpening &&
+        first.provision !== second.provision) {
+      select(first);
+      select(second);
+    } else if (!group.some(ref => selected.has(ref.key))) {
+      select(first);
+    }
+  }
+  for (const group of candidates) {
+    const last = group.at(-1);
+    // Preserve the end of a single provision when its proposed list must be cut.
+    if (last && group.every(ref => ref.provision === last.provision) &&
+        group.filter(ref => !selected.has(ref.key)).length > MAX_EXCERPTS - selected.size) {
+      select(last);
+    }
+    for (const ref of group) select(ref);
+  }
+
+  const renderedIds = new Set<number>();
+  for (const [index, refs] of references.entries()) {
+    const point = index + 1;
+    const passageIds = new Set<number>();
+    for (const [position, ref] of refs.entries()) {
+      const reference = position + 1;
+      if (!ref) {
+        rejectedReferences.push({ point, reference, reason: 'unknown_passage' });
+        continue;
+      }
+      const id = selected.get(ref.key);
+      if (id === undefined) {
+        rejectedReferences.push({ point, reference, passageId: ref.id, reason: 'selection_limit' });
+      } else {
+        passageIds.add(id);
+        renderedIds.add(id);
+      }
+    }
+    points.push({ point, passageIds: [...passageIds], status: passageIds.size ? 'supported' : 'unsupported' });
+  }
+
+  const selectedIds = [...renderedIds];
+  const partial = points.some(point => point.status === 'unsupported') ||
+    rejectedReferences.some(ref => ref.reason === 'unknown_passage');
   const modelAbstained = !selectedIds.length && rejectedReferences.length === 0;
   const outcome = selectedIds.length ? (partial ? 'partial' : 'answered')
     : modelAbstained ? 'model_abstained' : 'evidence_rejected';
