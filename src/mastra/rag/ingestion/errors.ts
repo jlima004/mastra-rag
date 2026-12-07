@@ -18,3 +18,5 @@ export class IngestionError extends Error {
     this.code = code;
   }
 }
+
+export class OpsError extends Error {}

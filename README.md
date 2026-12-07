@@ -1,10 +1,12 @@
 # mastra-rag
 
-Mastra TypeScript project for a future document-grounded RAG using [Supabase PostgreSQL / pgvector](https://supabase.com/docs/guides/ai) and [Mastra PgVector](https://mastra.ai/integrations/vectors/pg).
+Mastra TypeScript project for document-grounded RAG using [Supabase PostgreSQL / pgvector](https://supabase.com/docs/guides/ai) and [Mastra PgVector](https://mastra.ai/integrations/vectors/pg).
 
 ## Status
 
-**Current scope:** Step F provides authenticated semantic retrieval over published vectors. Step G adds a document-grounded agent in Mastra Studio with generation disabled by default.
+O ciclo de desenvolvimento do RAG vetorial foi concluído no Step L. A avaliação final recuperou 16 de 16 artigos esperados e teve 10 de 11 respostas pertinentes completas. O Product Manager aceitou a limitação residual de `multi-03`, que omitiu uma condição da Resolução 18 sem aviso de parcialidade. A configuração de produção usa K=18, S512, `text-embedding-3-small`, `gpt-4.1-mini` e até oito passagens por resposta. [Relatório do Step L](eval/retrieval/step-l-report.md)
+
+O Step N adiciona o workflow autenticado `document-ingestion` ao Mastra Studio e a consulta documental em `GET /internal/rag/documents`. O workflow oferece prévia somente leitura e execução autorizada pelo operador, com a opção paga desabilitada por padrão. [Uso e testes do workflow](docs/rag/h11-ops-runbook.md#workflow-document-ingestion-no-studio)
 
 - The existing Mastra Cloud project association is preserved.
 - The Supabase project is `lmocjhpajhxegzobydau` in São Paulo.
