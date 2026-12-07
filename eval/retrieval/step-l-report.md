@@ -483,4 +483,4 @@ Em 11 traces, a lista detalhada de passagens veio truncada. Os offsets ausentes 
 
 ## Adjudicação do Product Manager
 
-O Product Manager aceitou o Step L e encerrou o ciclo de desenvolvimento do RAG vetorial com K=18. Em `multi-03`, a resposta cobriu as duas fontes, mas omitiu a condição dos meios de contato para o exercício de direitos prevista no art. 9º, § 2º, da Resolução 18. A omissão ficou sem aviso de parcialidade. O Step M foi adiado.
+O Product Manager aceitou o Step L e encerrou o ciclo de desenvolvimento do RAG vetorial com K=18. Em `multi-03`, a resposta cobriu as duas fontes, mas omitiu a evidência sobre o canal para obter informações e, quando aplicável, o contato do encarregado, prevista no art. 9º, inciso VII, da Resolução 15/2024. A omissão ficou sem aviso de parcialidade. O Step M foi adiado.
