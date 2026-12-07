@@ -29,9 +29,7 @@ type IngestionOptions = Readonly<{
 const SPACE_ID = SPACE.spaceId;
 const PROVIDER_CALL_TIMEOUT_MS = 30_000;
 
-/** Internal operator service. The application registers no routes for this service.
- * The local entrypoint wires the deterministic fake provider exclusively.
- */
+/** Durable ingestion shared by the operator CLI and the document workflow. */
 export async function ingestValidatedDocument(
   pool: Pool, provider: EmbeddingProvider, input: ValidatedIngestionInput, options: IngestionOptions = {},
 ) {

@@ -59,3 +59,24 @@ A CLI refaz o preflight para o documento selecionado. Uma projeção parcial ou 
 - Confirme uma tentativa `succeeded` para o job em `rag.embedding_attempt`, com `attempt_number=1`, modelo por meio de `rag.embedding_reservation.model_id`, usage reportado e `reported_tokens <= reserved_tokens` da tentativa. A reserva deve estar fechada e manter o consumo contabilizado em `exposure_tokens` e `held_tokens`. Conte 25 `vector_id` distintos para a Resolução 18 ou 40 para a Resolução 15, todos em `public` e com `extensions.vector_dims(embedding)=1536`.
 - Correlacione a janela UTC, projeto **Rag-Mastra**, chave provisionada, modelo e uso no painel de Usage da OpenAI quando seus registros estiverem atualizados. Se a atribuição permanecer incerta, suspenda o segundo documento. A confirmação exige evidência do provedor. [Painel de Usage](https://help.openai.com/en/articles/10478918-api-usage-dashboard).
 - Para timeout, abort, erro de persistência, resultado ambíguo ou overage, preserve o job e a tentativa. Não reenvie a primeira chamada. Compare usage e exposição preservada e encaminhe ao operador administrativo, que pode encerrar um claim expirado e reconciliar pelo E2 quando houver evidência de consumo confirmado. Dados do upstream, chave e arquivos privados ficam no ambiente operador. [Contrato E2](../specs/SPEC-rag-ingestion.md#116-e2-mvp-local-execution).
+
+## Workflow document-ingestion no Studio
+
+1. Configure o token de operador `RAG_SERVER_API_TOKEN` e inicie o servidor com `npm run dev`. No Studio local, abra `http://localhost:4111/workflows?auth_header=Bearer%20<TOKEN>` com o token privado e selecione **document-ingestion**.
+2. No painel **Run**, envie `{"sourceId":"br-anpd-res-15-2024","mode":"preview"}` no modo JSON. Acompanhe a validação da fonte e do snapshot, o plano S512, a presença da publicação, a etapa de execução e o resultado. Para a outra resolução, use `br-anpd-res-18-2024`.
+3. Em caso de autorização específica de execução, configure `RAG_DOCUMENT_INGESTION_PAID_ENABLED=true` no servidor e envie `{"sourceId":"br-anpd-res-15-2024","mode":"execute","confirmation":"confirm-document-ingestion"}`. O workflow refaz as verificações H11 antes de passar o documento ao E2. Uma nova publicação admite um lote e no máximo uma chamada de embeddings. A confirmação vale para o run iniciado e o fornecedor continua sujeito ao ledger H11. Uma publicação completa correspondente ao snapshot retorna `no_op` na reexecução. Em caso de falha, siga o procedimento de reconciliação acima.
+
+Defina `RAG_DOCUMENT_SNAPSHOT_DIR` com o caminho absoluto da quarentena privada no ambiente do servidor. Use o diretório e os pares congelados de HTML e recibo com as permissões de custódia exigidas pelo H9C. A validação confere hashes, identidade e estrutura a cada execução. Sem o par, a etapa de snapshot retorna `SNAPSHOT_UNAVAILABLE`. O workflow guarda os dados da fonte apenas em memória durante o run e evita persistir snapshots de execução do Mastra. Um replay do Mastra não recupera a autorização para executar a etapa paga.
+
+Consulte `GET /internal/rag/documents` com o mesmo token de operador. A rota lista as duas fontes admitidas e consulta o catálogo E2 para obter versão publicada, data, contagens da publicação e status do último job de ingestão, com código de falha sanitizado quando aplicável. `snapshotAvailable` indica a presença dos arquivos no servidor. O catálogo continua consultável quando o host não dispõe dos arquivos.
+
+### Studio com provedor simulado
+
+Use o PostgreSQL 17 descartável com pgvector e o marcador do [harness E2](../../scripts/test-e2-local.sh). O teste do Step N exige um catálogo descartável vazio. Use uma instância separada dos demais testes E2 ou limpe os dados sintéticos da prova E1 nessa instância descartável antes de rodar o Step N.
+
+```sh
+node --experimental-strip-types --test scripts/test-document-ingestion-local.ts
+npm run dev -- --dir scripts/step-n-studio --env /caminho/privado/step-n.env
+```
+
+No arquivo de ambiente privado, configure `RAG_DOCUMENT_SNAPSHOT_DIR` e `RAG_SERVER_API_TOKEN`. A opção `STEP_N_SIMULATED_EXECUTION=true` habilita **execute** apenas no servidor de demonstração. Use a mesma confirmação do exemplo. O servidor de demonstração se conecta exclusivamente à base descartável verificada pelo harness E2 e usa o provedor simulado. Confira as publicações com 40 e 25 vetores e o `no_op` ao repetir cada operação.

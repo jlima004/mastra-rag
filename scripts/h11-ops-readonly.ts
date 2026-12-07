@@ -1,5 +1,6 @@
 import { Socket } from 'node:net';
 import { Client, type ClientConfig, type QueryConfig, type QueryResultRow } from 'pg';
+import { OpsError } from '../src/mastra/rag/ingestion/errors.ts';
 import type { Transaction } from '../src/mastra/rag/ingestion/database.ts';
 import { requireRuntimeRagAppConnectionString, type DatabaseEnvironment } from '../src/mastra/storage/supabase-config.ts';
 import { resolveSupabaseTlsOptions } from '../src/mastra/storage/supabase-tls.ts';
@@ -13,7 +14,7 @@ export const VERIFY_H11_READONLY_SQL = `SELECT
 
 type Protection = { role_ok: boolean; session_ok: boolean; readonly_ok: boolean; isolation_ok: boolean };
 
-export class OpsError extends Error {}
+export { OpsError };
 
 export interface ReadonlyClient {
   connect(): Promise<unknown>;

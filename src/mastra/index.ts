@@ -1,4 +1,6 @@
 import { Mastra } from '@mastra/core/mastra';
+import { createDocumentsRoute, documentIngestionRuntime } from './rag/ingestion/runtime.ts';
+import { createDocumentIngestionWorkflow, DOCUMENT_INGESTION_ID } from './rag/ingestion/workflow.ts';
 import { createRagAgent, RAG_AGENT_ID } from './rag/agent/agent.ts';
 import { createRetrievalRoute } from './rag/retrieval/route.ts';
 import { createServerAuth } from './security/server-auth.ts';
@@ -10,6 +12,7 @@ export const mastra = new Mastra({
   // Turso persists runtime state; Supabase pgvector remains independent.
   storage: createRuntimeStorage(),
   agents: { [RAG_AGENT_ID]: createRagAgent() },
+  workflows: { [DOCUMENT_INGESTION_ID]: createDocumentIngestionWorkflow(documentIngestionRuntime) },
   server: {
     middleware: [{
       path: '/api/agents/*',
@@ -29,7 +32,7 @@ export const mastra = new Mastra({
     auth: createServerAuth(),
     apiRoutes: [
       supabaseReadinessRoute, tursoDurabilityCreateRoute, tursoDurabilityReadRoute,
-      tursoDurabilityDeleteRoute, createRetrievalRoute(),
+      tursoDurabilityDeleteRoute, createRetrievalRoute(), createDocumentsRoute(),
     ],
   },
 });

@@ -4,7 +4,7 @@ import {
   openSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync,
   type Stats,
 } from 'node:fs';
-import { dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../contracts/ids.ts';
 
@@ -18,7 +18,13 @@ export type H9CArchiveReceipt = Readonly<{
   [field: string]: string | number | boolean | null;
 }>;
 
-const REPO_ROOT = realpathSync(fileURLToPath(new URL('../../../../', import.meta.url)));
+const moduleDirectory = dirname(fileURLToPath(import.meta.url));
+const bundleParent = dirname(moduleDirectory);
+// Studio and build flatten the module into .mastra/output/index.mjs.
+const repoRoot = basename(moduleDirectory) === 'processing'
+  ? resolve(moduleDirectory, '../../../..')
+  : basename(bundleParent) === '.mastra' ? dirname(bundleParent) : moduleDirectory;
+const REPO_ROOT = realpathSync(repoRoot);
 const BASENAME = /^br-[a-z0-9-]+-[0-9a-f]{64}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
