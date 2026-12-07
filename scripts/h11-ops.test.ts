@@ -13,6 +13,7 @@ import type { ValidatedIngestionInput } from '../src/mastra/rag/ingestion/catalo
 import type { Transaction } from '../src/mastra/rag/ingestion/database.ts';
 import { DOU_EXTRACTOR_CANDIDATE } from '../src/mastra/rag/processing/dou-html.ts';
 import { normalizeLegalBlocks } from '../src/mastra/rag/processing/legal.ts';
+import { LGPD_EXTRACTOR, LGPD_SOURCE_ID } from '../src/mastra/rag/processing/lgpd.ts';
 import type { MvpSnapshotPin } from '../src/mastra/rag/processing/mvp-corpus.ts';
 import { SUPABASE_PROJECT_REF } from '../src/mastra/storage/supabase-config.ts';
 import { RUNTIME_READONLY_PROBE_SQL } from '../src/mastra/storage/supabase-runtime-probe.ts';
@@ -45,6 +46,9 @@ test('H11 CLI requires an approved source, the paid confirmation and the one-cal
       kind: 'execute', directory: '/private/example', sourceId, maxProviderCalls: 1,
     });
   }
+  const lgpd = ['execute', LGPD_SOURCE_ID, ...command.slice(2, -1)] as const;
+  assert.equal(parseH11Command([...lgpd, '--max-provider-calls=2']).kind, 'execute');
+  assert.throws(() => parseH11Command([...lgpd, '--max-provider-calls=1']), /H11_COMMAND_INVALID/);
   assert.deepEqual(parseH11Command(['preflight']), { kind: 'preflight' });
   assert.deepEqual(parseH11Command(['dry-run', '/private/example']),
     { kind: 'dry-run', directory: '/private/example' });
@@ -98,9 +102,9 @@ function syntheticSnapshot(_directory: string, pin: MvpSnapshotPin): ValidatedIn
     license: { kind: 'other', reference: 'fixture sintética' }, language: 'pt-BR',
   };
   return {
-    source: { ...source, extractor: DOU_EXTRACTOR_CANDIDATE },
+    source: { ...source, extractor: pin.sourceId === LGPD_SOURCE_ID ? LGPD_EXTRACTOR : DOU_EXTRACTOR_CANDIDATE },
     fetched: {
-      sourceId: source.sourceId, canonicalUri: source.canonicalUri, finalUri: source.canonicalUri,
+      sourceId: source.sourceId, canonicalUri: source.canonicalUri, finalUri: pin.acquiredUri ?? source.canonicalUri,
       documentId: documentId('public', source.sourceId, source.canonicalUri), httpStatus: 200,
       declaredMediaType: 'text/html', sniffedMediaType: 'text/html', charset: 'utf-8',
       fetchedAt: pin.fetchedAt, contentSha256: sha256(bytes), byteSize: bytes.length, bytes,
@@ -203,7 +207,7 @@ test('preflight validates TLS and runs readiness, catalog and ledger on one dedi
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('dry-run reads both snapshots inside a single verified transaction without provider dispatch', async t => {
+test('dry-run reads all admitted snapshots inside a single verified transaction without provider dispatch', async t => {
   const connection = dedicatedClient();
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('dry-run attempted a provider call'));
   const result = await runH11Command(['dry-run', '/private/example'], {
@@ -216,13 +220,14 @@ test('dry-run reads both snapshots inside a single verified transaction without 
   ]), [
     ['br-anpd-res-15-2024', 'S512', 1, 1, 'blocked', ['H11_PLAN_MISMATCH']],
     ['br-anpd-res-18-2024', 'S512', 1, 1, 'blocked', ['H11_PLAN_MISMATCH']],
+    [LGPD_SOURCE_ID, 'S512', 1, 2, 'blocked', ['H11_PLAN_MISMATCH']],
   ]);
   assert.deepEqual(connection.events.slice(0, 10), [
     'connect', 'begin', 'verify', statementTimeout, idleTimeout,
     'readiness', 'space', 'catalog', 'attempts', 'budget',
   ]);
   assert.deepEqual(connection.events.slice(10, -2).sort(), [
-    'projection', 'projection', 'publication', 'publication', 'state', 'state',
+    'projection', 'projection', 'projection', 'publication', 'publication', 'publication', 'state', 'state', 'state',
   ]);
   assert.deepEqual(connection.events.slice(-2), ['commit', 'end']);
   assert.equal(connection.statements[0], 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;');

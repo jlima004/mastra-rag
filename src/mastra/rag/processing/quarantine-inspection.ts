@@ -2,6 +2,7 @@ import { sha256 } from '../contracts/ids.ts';
 import { SOURCE_MANIFEST } from '../contracts/manifest.ts';
 import { RAG_LIMITS } from '../contracts/types.ts';
 import { validateCanonicalSourceUrl } from '../contracts/validation.ts';
+import { LGPD_SNAPSHOT_URI, LGPD_SOURCE_ID } from './lgpd.ts';
 
 /**
  * Classify locally quarantined operator evidence only. Never certify current
@@ -96,7 +97,8 @@ export function inspectH9CQuarantinedEvidence(
   const source = SOURCE_MANIFEST.find(s => s.sourceId === receipt.sourceId);
   if (!source || source.canonicalUri !== receipt.canonicalUri) invalid();
   try {
-    if (validateCanonicalSourceUrl(receipt.finalUri) !== receipt.finalUri) invalid();
+    const isLgpdSnapshot = receipt.sourceId === LGPD_SOURCE_ID && receipt.finalUri === LGPD_SNAPSHOT_URI;
+    if (!isLgpdSnapshot && validateCanonicalSourceUrl(receipt.finalUri) !== receipt.finalUri) invalid();
   } catch {
     invalid();
   }

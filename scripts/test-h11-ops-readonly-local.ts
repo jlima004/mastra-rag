@@ -263,6 +263,7 @@ test('pinned corpus dry-run uses the protected boundary and preserves aggregate 
   ]), [
     ['br-anpd-res-15-2024', 40, 9863, 39452, 1, 1],
     ['br-anpd-res-18-2024', 25, 5034, 20136, 1, 1],
+    ['br-planalto-lei-13709-2018', 139, 28976, 109133, 2, 2],
   ]);
   assert.ok(result.documents.every(document => document.blocked.length === 0));
   assert.deepEqual(trace.sql.slice(0, 2), [BEGIN_H11_READONLY_SQL, VERIFY_H11_READONLY_SQL]);

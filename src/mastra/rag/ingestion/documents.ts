@@ -68,7 +68,7 @@ export async function listKnownDocuments(pool: Pool, directory?: string) {
     ) job ON true
   `, [pins.map(pin => pin.documentId), SPACE.spaceId]));
   const byId = new Map(rows.map(row => [row.document_id, row]));
-  return pins.map(pin => {
+  return pins.map((pin: MvpSnapshotPin) => {
     const row = byId.get(pin.documentId);
     let snapshotAvailable = false;
     try {
@@ -82,6 +82,7 @@ export async function listKnownDocuments(pool: Pool, directory?: string) {
       documentId: pin.documentId,
       title: row?.title ?? pin.title,
       officialSource: row?.uri ?? pin.canonicalUri,
+      snapshotSource: pin.acquiredUri,
       currentVersionId: row?.version_id ?? null,
       publicationStatus: row?.published_at ? 'published' : 'unpublished',
       publishedAt: row?.published_at ?? null,

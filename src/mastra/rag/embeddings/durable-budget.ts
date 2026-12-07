@@ -200,7 +200,10 @@ export async function beginEmbeddingAttempt(
   const completed = attempts.filter(attempt => attempt.state === 'succeeded').length;
   if (completed !== batchIndex) throw new RagEmbeddingError('EMBED_RESERVATION_MISMATCH');
 
-  if (maxProviderCalls !== undefined && attempts.length >= maxProviderCalls) {
+  // Keep one dispatch available for each remaining batch. When the cap
+  // equals the number of batches, no transient failure can consume a retry.
+  const callsNeeded = attempts.length + reservation.batch_plan.length - batchIndex;
+  if (maxProviderCalls !== undefined && callsNeeded > maxProviderCalls) {
     throw new RagEmbeddingError('EMBED_CALL_LIMIT_REACHED');
   }
 
@@ -227,7 +230,7 @@ export async function beginEmbeddingAttempt(
   return {
     state: 'started', attemptId: newAttempt.attempt_id,
     retriesUsed: retriesUsed + (last ? 1 : 0), utcDay: reservation.utc_day,
-    reservedTokens: batch.tokens, callLimitReached: attempts.length + 1 === maxProviderCalls,
+    reservedTokens: batch.tokens, callLimitReached: callsNeeded === maxProviderCalls,
   };
 }
 
