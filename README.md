@@ -4,7 +4,7 @@ Mastra TypeScript project for document-grounded RAG using [Supabase PostgreSQL /
 
 ## Status
 
-O ciclo de desenvolvimento do RAG vetorial foi concluído no Step L. A avaliação final recuperou 16 de 16 artigos esperados e teve 10 de 11 respostas pertinentes completas. O Product Manager aceitou a limitação residual de `multi-03`, que omitiu uma condição da Resolução 18 sem aviso de parcialidade. A configuração de produção usa K=18, S512, `text-embedding-3-small`, `gpt-4.1-mini` e até oito passagens por resposta. [Relatório do Step L](eval/retrieval/step-l-report.md)
+O ciclo de desenvolvimento do RAG vetorial foi concluído no Step L. A avaliação final recuperou 16 de 16 artigos esperados e teve 10 de 11 respostas pertinentes completas. O Product Manager aceitou a limitação residual de `multi-03`, que omitiu a evidência sobre os contatos exigidos pelo art. 9º, inciso VII, da Resolução 15/2024, sem aviso de parcialidade. A configuração de produção usa K=18, S512, `text-embedding-3-small`, `gpt-4.1-mini` e até oito passagens por resposta. [Relatório do Step L](eval/retrieval/step-l-report.md)
 
 O Step N adiciona o workflow autenticado `document-ingestion` ao Mastra Studio e a consulta documental em `GET /internal/rag/documents`. O workflow oferece prévia somente leitura e execução autorizada pelo operador, com a opção paga desabilitada por padrão. [Uso e testes do workflow](docs/rag/h11-ops-runbook.md#workflow-document-ingestion-no-studio)
 
