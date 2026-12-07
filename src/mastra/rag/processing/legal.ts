@@ -83,6 +83,7 @@ export function normalizeLegalBlocks(
 ): NormalizedLegalDocument {
   if (!Array.isArray(raw) || !raw.length) throw new RagProcessingError('EXTRACT_EMPTY');
   const prefix = getPrefix(source);
+  const isLgpd = prefix === 'lgpd';
   const pieces: string[] = [];
   const blocks: LegalBlock[] = [];
   let currentArticle: string | null = null;
@@ -125,22 +126,28 @@ export function normalizeLegalBlocks(
       currentParagraph = null;
       locator = prefix + ':heading';
     } else if (currentArticle) {
-      const paragraph = /^§\s*(\d+)\s*[º°o]?(?=\s|[.,:;]|$)/iu.exec(text);
+      const paragraph = (isLgpd
+        ? /^§\s*(\d+)\s*[º°o]?(?:-([a-z]))?(?=\s|[.,:;]|$)/iu
+        : /^§\s*(\d+)\s*[º°o]?(?=\s|[.,:;]|$)/iu).exec(text);
       if (/^Par[aá]grafo\s+[uú]nico\b/iu.test(text)) {
         currentParagraph = currentArticle + ':parunico';
         currentInciso = null;
         kind = 'paragraph';
         locator = currentParagraph;
       } else if (paragraph) {
-        currentParagraph = currentArticle + ':par' + String(Number(paragraph[1]));
+        currentParagraph = currentArticle + ':par' + String(Number(paragraph[1])) +
+          (paragraph[2] ? '-' + paragraph[2].toLowerCase() : '');
         currentInciso = null;
         kind = 'paragraph';
         locator = currentParagraph;
       } else {
-        const inciso = /^([IVXLCDM]+)\s*[-–—]\s+/iu.exec(text);
+        const inciso = (isLgpd
+          ? /^([IVXLCDM]+)(?:-([a-z]))?\s*[-–—]\s+/iu
+          : /^([IVXLCDM]+)\s*[-–—]\s+/iu).exec(text);
         const number = inciso && romanToDecimal(inciso[1]);
         if (number !== null && number !== undefined) {
-          currentInciso = (currentParagraph ?? currentArticle) + ':inc' + number;
+          currentInciso = (currentParagraph ?? currentArticle) + ':inc' + number +
+            (inciso?.[2] ? '-' + inciso[2].toLowerCase() : '');
           kind = 'inciso';
           locator = currentInciso;
         } else {

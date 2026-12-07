@@ -61,3 +61,9 @@ simulam retrieval e geração com ambos os golds.
 
 Consulte a [avaliação de seleção do Step I](step-i-report.md) e o
 [benchmark de profundidade do Step J](step-j-report.md) para os resultados em produção.
+
+O [gold-v3](gold-v3.jsonl) complementa os dois conjuntos com sete perguntas
+sobre a LGPD, suas relações com as Resoluções ANPD 15 e 18 e um caso fora
+do escopo. Os artigos esperados foram conferidos nos três snapshots e no
+corpus S512 renderizado. O Step O preparou o conjunto para avaliação futura.
+[Fonte e resultados locais do Step O](../../docs/rag/step-o-lgpd.md)

@@ -9,13 +9,13 @@ are verified later in Step C before a legal-text snapshot is allowed to become c
 
 ## Experimental subset (2026-11-26)
 
-The [H9C-MVP decision](../decisions/RAG-H9C-official-source-and-token-grid.md#h9c-mvp--ratified-scope-and-calibration-2026-11-26) records offline admission of the two exact DOU snapshots for Resolutions 15/2024 and 18/2024. The [experimental manifest](../../src/mastra/rag/processing/mvp-corpus.ts) records the acquisition dates and digests. LGPD remains in the fixed manifest for future work. The owner deferred the independent legal comparison for this experimental subset. Production activation and paid execution require separate approval.
+The [H9C-MVP decision](../decisions/RAG-H9C-official-source-and-token-grid.md#h9c-mvp--ratified-scope-and-calibration-2026-11-26) records offline admission of the two exact DOU snapshots for Resolutions 15/2024 and 18/2024. On 2026-12-07, Step O added the consolidated LGPD from the Câmara dos Deputados after direct requests to the Planalto compilation timed out. The Planalto URL remains the canonical source reference. The [experimental manifest](../../src/mastra/rag/processing/mvp-corpus.ts) records the acquisition URL, date and digests of the new snapshot. Production activation and paid execution require separate approval. [Step O evidence](step-o-lgpd.md)
 
 ## Sources included in the fixed manifest
 
 | ID | Official act | Canonical reference in manifest | Reference evidence | Caveat |
 | --- | --- | --- | --- | --- |
-| `br-planalto-lei-13709-2018` | Lei nº 13.709/2018 (LGPD) | https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm | Planalto official law reference | Automated access may trigger a challenge/redirect; Step C must check current consolidated wording |
+| `br-planalto-lei-13709-2018` | Lei nº 13.709/2018 (LGPD) | https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm | [Câmara dos Deputados, texto atualizado](https://www2.camara.leg.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-normaatualizada-pl.html) | Frozen for experimental use |
 | `br-anpd-res-15-2024` | Resolução CD/ANPD nº 15/2024 (security incidents) | https://www.in.gov.br/en/web/dou/-/resolucao-cd/anpd-n-15-de-24-de-abril-de-2024-556243024 | [ANPD regulations index](https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/) links directly to the DOU act | DOU HTTP fetch returned 502 in the research client; treat as unverified reachability |
 | `br-anpd-res-18-2024` | Resolução CD/ANPD nº 18/2024 (data protection officer) | https://www.in.gov.br/en/web/dou/-/resolucao-cd/anpd-n-18-de-16-de-julho-de-2024-572632074 | [ANPD regulations index](https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/) links directly to the DOU act | DOU HTTP fetch returned 502 in the research client; treat as unverified reachability |
 

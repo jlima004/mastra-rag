@@ -20,12 +20,14 @@ const requestSchema = z.strictObject({
   mode: z.enum(['preview', 'execute']),
   confirmation: z.string().max(64).optional().describe('Digite confirm-document-ingestion para autorizar execute.'),
 });
-const sourceSchema = z.object({ sourceId: z.string(), title: z.string(), officialSource: z.string() });
+const sourceSchema = z.object({
+  sourceId: z.string(), title: z.string(), officialSource: z.string(), snapshotSource: z.string().optional(),
+});
 const snapshotSchema = sourceSchema.extend({ documentId: z.string(), frozenVersionId: z.string() });
 const planSchema = z.object({
   profile: z.literal('S512'),
   chunks: z.number(), measuredTokens: z.number(), reservationTokens: z.number(),
-  batches: z.number(), maxProviderCalls: z.literal(1),
+  batches: z.number(), maxProviderCalls: z.literal([1, 2]),
 });
 const publicationSchema = z.object({
   published: z.boolean(),
@@ -76,7 +78,7 @@ export function createDocumentIngestionWorkflow(deps: DocumentIngestionDependenc
     id: 'validate-source', inputSchema: requestSchema, outputSchema: sourceSchema,
     execute: async ({ requestContext, runId }) => {
       const pin = approvedSnapshot(active(requestContext, runId).request.sourceId);
-      return { sourceId: pin.sourceId, title: pin.title, officialSource: pin.canonicalUri };
+      return { sourceId: pin.sourceId, title: pin.title, officialSource: pin.canonicalUri, snapshotSource: pin.acquiredUri };
     },
   });
   const snapshot = createStep({
@@ -150,7 +152,7 @@ export function createDocumentIngestionWorkflow(deps: DocumentIngestionDependenc
 
   return createWorkflow({
     id: DOCUMENT_INGESTION_ID,
-    description: 'Prévia e ingestão dos snapshots congelados das Resoluções ANPD 15 e 18.',
+    description: 'Prévia e ingestão dos snapshots congelados da LGPD e das Resoluções ANPD 15 e 18.',
     inputSchema: requestSchema,
     outputSchema: resultSchema,
     retryConfig: { attempts: 0 },

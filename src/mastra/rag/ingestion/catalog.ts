@@ -7,6 +7,7 @@ import { assessRenderedPublication, type PublishedRenderedSet } from '../contrac
 import { E2_S512_PROFILE } from '../embeddings/measured-preflight.ts';
 import { requireEmbeddingSpace } from '../embeddings/space.ts';
 import { DOU_EXTRACTOR_CANDIDATE } from '../processing/dou-html.ts';
+import { LGPD_EXTRACTOR, LGPD_SNAPSHOT_URI, LGPD_SOURCE_ID } from '../processing/lgpd.ts';
 import type { NormalizedLegalDocument } from '../processing/legal.ts';
 import { renderH9TokenChunksOffline, tokenGridPipelineProfile } from '../processing/token-grid.ts';
 import type { Transaction } from './database.ts';
@@ -17,12 +18,17 @@ export const SPACE = requireEmbeddingSpace('chunks_te3s_1536_v1');
 export type ValidatedIngestionInput = Readonly<{
   fetched: FetchedDocument;
   normalized: NormalizedLegalDocument;
-  source: Omit<SourceManifestEntry, 'extractor'> & Readonly<{ extractor: typeof DOU_EXTRACTOR_CANDIDATE }>;
+  source: Omit<SourceManifestEntry, 'extractor'> & Readonly<{
+    extractor: typeof DOU_EXTRACTOR_CANDIDATE | typeof LGPD_EXTRACTOR;
+  }>;
 }>;
 
 export function prepareCatalog(input: ValidatedIngestionInput) {
   const { source, fetched, normalized } = input;
-  if (source.extractor !== DOU_EXTRACTOR_CANDIDATE || source.tenantId !== 'public' ||
+  const extractorMatches = source.sourceId === LGPD_SOURCE_ID
+    ? source.extractor === LGPD_EXTRACTOR && fetched.finalUri === LGPD_SNAPSHOT_URI
+    : source.extractor === DOU_EXTRACTOR_CANDIDATE;
+  if (!extractorMatches || source.tenantId !== 'public' ||
       source.sourceId !== fetched.sourceId || source.canonicalUri !== fetched.canonicalUri ||
       documentId('public', source.sourceId, source.canonicalUri) !== fetched.documentId ||
       fetched.charset !== 'utf-8' && fetched.charset !== 'windows-1252' ||

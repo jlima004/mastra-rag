@@ -1,11 +1,15 @@
-import { documentVersionId } from '../contracts/ids.ts';
+import { canonicalJson, documentVersionId, sha256 } from '../contracts/ids.ts';
 import { SOURCE_MANIFEST } from '../contracts/manifest.ts';
-import { evaluateDouCandidate, readSelectedDouPair } from './dou-evaluation.ts';
+import { evaluateDouCandidate, readSelectedHtmlPair, summarizeNormalized } from './dou-evaluation.ts';
 import { DOU_EXTRACTOR_CANDIDATE } from './dou-html.ts';
+import { extractLgpdBlocks, LGPD_EXTRACTOR, LGPD_SNAPSHOT_URI, LGPD_SOURCE_ID } from './lgpd.ts';
+import { normalizeLegalBlocks } from './legal.ts';
 
 export type MvpSnapshotPin = Readonly<{
   sourceId: string;
   canonicalUri: string;
+  acquiredUri?: string;
+  extractor?: typeof LGPD_EXTRACTOR;
   title: string;
   rawSha256: string;
   receiptSha256: string;
@@ -23,10 +27,11 @@ export type MvpSnapshotPin = Readonly<{
   annexArticles: number;
 }>;
 
-/** Exact pair and structural evidence selected under Issue #35. Offline only. */
+/** Frozen private snapshots and their structural evidence. Offline only. */
 export const MVP_EXPERIMENTAL_CORPUS = Object.freeze({
-  schemaVersion: 1,
+  schemaVersion: 2,
   classification: 'MVP_EXPERIMENTAL_CORPUS_FROZEN',
+  // Defaults for the original DOU snapshots. The LGPD pin overrides the extractor.
   extractor: DOU_EXTRACTOR_CANDIDATE,
   normalizer: 'legal-text@1',
   normalizerImplementation: 'normalizeDouLegalBlocks',
@@ -35,7 +40,6 @@ export const MVP_EXPERIMENTAL_CORPUS = Object.freeze({
   productionActivationApproved: false,
   limitations: Object.freeze([
     'EXPERIMENTAL_REGULATORY_KNOWLEDGE_MVP',
-    'PLANALTO_LGPD_DEFERRED',
     'LEGAL_CURRENCY_AND_INDEPENDENT_COTEJO_UNVERIFIED',
     'BROWSER_VISIBILITY_EQUIVALENCE_UNVERIFIED',
   ] as const),
@@ -78,6 +82,27 @@ export const MVP_EXPERIMENTAL_CORPUS = Object.freeze({
       mainArticles: 2,
       annexArticles: 21,
     }),
+    Object.freeze({
+      sourceId: LGPD_SOURCE_ID,
+      canonicalUri: 'https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm',
+      acquiredUri: LGPD_SNAPSHOT_URI,
+      extractor: LGPD_EXTRACTOR,
+      title: 'Lei nº 13.709/2018 — Lei Geral de Proteção de Dados Pessoais',
+      rawSha256: '5ade20f12d206504f3beb13a0595d144efc891229ad0e6badcebfa97a8a83596',
+      receiptSha256: 'b0983adffe5fd363080895efb4057f27d3471ff57d2d1658969d3cf9ead75a7c',
+      normalizedSha256: '37da8f384b76a160e5ff6c9c87474c7f07028589fe5e39004d319aa6068cd728',
+      extractedBlocksSha256: '4b2595eb80f0868a41e6042ca8150b103a6ed9abeb7b0a0a5721702ed3553a6c',
+      locatorMetadataSha256: '7288ad198cb46fd48e866f0b77a129ee391f6a34fc8c5ef318d8676dab5d8549',
+      documentId: '0576788e68201edab1001d5dba38f3112b9997c0a0e8b8ba1dc5d583d1daf9d9',
+      documentVersionId: '5455e83203b23c836e6d4bf6fbf73dba1cef50e4c11f6e876c4771bd96ad6479',
+      fetchedAt: '2026-12-07T21:26:39.454Z',
+      charset: 'utf-8',
+      byteSize: 223_813,
+      blocks: 530,
+      explicitLocators: 458,
+      mainArticles: 81,
+      annexArticles: 0,
+    }),
   ] satisfies readonly MvpSnapshotPin[]),
 } as const);
 
@@ -85,7 +110,8 @@ export type MvpAdmissionFailureCode =
   | 'MVP_SOURCE_MANIFEST_MISMATCH'
   | 'MVP_QUARANTINE_PAIR_INVALID'
   | 'MVP_SNAPSHOT_IDENTITY_MISMATCH'
-  | 'MVP_C2_STRUCTURE_MISMATCH';
+  | 'MVP_C2_STRUCTURE_MISMATCH'
+  | 'MVP_LGPD_STRUCTURE_MISMATCH';
 
 export class MvpAdmissionError extends Error {
   readonly code: MvpAdmissionFailureCode;
@@ -98,13 +124,16 @@ export class MvpAdmissionError extends Error {
 
 export function validateMvpSnapshot(directory: string, pin: MvpSnapshotPin) {
   const source = SOURCE_MANIFEST.find(entry => entry.sourceId === pin.sourceId);
+  const isLgpd = pin.sourceId === LGPD_SOURCE_ID;
+  const expectedExtractor = isLgpd ? 'planalto-html@1' : 'dou-html@1';
   if (!MVP_EXPERIMENTAL_CORPUS.snapshots.some(entry => entry.sourceId === pin.sourceId) ||
-      source?.extractor !== 'dou-html@1' || source.canonicalUri !== pin.canonicalUri) {
+      source?.extractor !== expectedExtractor || source.canonicalUri !== pin.canonicalUri ||
+      (isLgpd && (pin.acquiredUri !== LGPD_SNAPSHOT_URI || pin.extractor !== LGPD_EXTRACTOR))) {
     throw new MvpAdmissionError('MVP_SOURCE_MANIFEST_MISMATCH');
   }
   const pair = (() => {
     try {
-      return readSelectedDouPair(directory, source, pin.rawSha256, pin.receiptSha256);
+      return readSelectedHtmlPair(directory, source, pin.rawSha256, pin.receiptSha256);
     } catch {
       throw new MvpAdmissionError('MVP_QUARANTINE_PAIR_INVALID');
     }
@@ -112,8 +141,41 @@ export function validateMvpSnapshot(directory: string, pin: MvpSnapshotPin) {
   const { fetched, decoded } = pair;
   if (fetched.documentId !== pin.documentId || fetched.byteSize !== pin.byteSize ||
       fetched.charset !== pin.charset || fetched.fetchedAt !== pin.fetchedAt ||
+      (isLgpd && fetched.finalUri !== pin.acquiredUri) ||
       documentVersionId(fetched.documentId, fetched.contentSha256) !== pin.documentVersionId) {
     throw new MvpAdmissionError('MVP_SNAPSHOT_IDENTITY_MISMATCH');
+  }
+
+  if (isLgpd) {
+    const started = performance.now();
+    const blocks = extractLgpdBlocks(decoded);
+    const extractionMs = performance.now() - started;
+    const normalizationStarted = performance.now();
+    const normalized = normalizeLegalBlocks(blocks, source);
+    const structure = summarizeNormalized(normalized);
+    if (normalized.normalizedSha256 !== pin.normalizedSha256 ||
+        sha256(canonicalJson(blocks)) !== pin.extractedBlocksSha256 ||
+        structure.locatorMetadataSha256 !== pin.locatorMetadataSha256 ||
+        structure.blockCount !== pin.blocks || structure.verifiedUtf16Offsets !== pin.blocks ||
+        structure.uniqueExplicitLegalUnitLocators !== pin.explicitLocators ||
+        structure.structuralCounts.article !== pin.mainArticles || structure.annexArticles !== pin.annexArticles ||
+        structure.duplicateArticleLocators || structure.duplicateExplicitSubordinateLocators) {
+      throw new MvpAdmissionError('MVP_LGPD_STRUCTURE_MISMATCH');
+    }
+    return {
+      fetched,
+      normalized,
+      source: { ...source, title: pin.title, extractor: LGPD_EXTRACTOR } as const,
+      validation: {
+        sourceId: source.sourceId,
+        receiptIntegrityVerified: true,
+        manifestIdentityVerified: true,
+        structuralCounts: structure.structuralCounts,
+        normalization: structure,
+      },
+      performance: { extractionMs, normalizationMs: performance.now() - normalizationStarted,
+        cumulativeMaxRssKiB: process.resourceUsage().maxRSS },
+    };
   }
 
   const { summary, normalized, extractionMs, normalizationMs } = evaluateDouCandidate(decoded, source);

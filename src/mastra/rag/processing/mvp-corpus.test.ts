@@ -11,6 +11,7 @@ import { documentId, documentVersionId, sha256 } from '../contracts/ids.ts';
 import { SOURCE_MANIFEST } from '../contracts/manifest.ts';
 import { evaluateDouCandidate } from './dou-evaluation.ts';
 import { MVP_EXPERIMENTAL_CORPUS, type MvpSnapshotPin, validateMvpSnapshot } from './mvp-corpus.ts';
+import { LGPD_SNAPSHOT_URI, LGPD_SOURCE_ID } from './lgpd.ts';
 
 const CLI = fileURLToPath(new URL('../../../../scripts/h9c-grid-mvp.ts', import.meta.url));
 const PRIVATE_MARKER = 'Trecho inventado de uso privado 🧪';
@@ -78,10 +79,13 @@ function writeFixture(directory: string, selection: MvpSnapshotPin, number: numb
   return { pin, raw, rawPath, receipt, receiptPath, receiptBytes };
 }
 
-test('MVP selects exactly the two ANPD sources and leaves the active manifest legacy', () => {
+test('MVP selects the two ANPD sources and the LGPD snapshot under their existing manifest IDs', () => {
   const { snapshots, extractor, legalCertificationApproved, productionActivationApproved,
     paidAdmissionApproved } = MVP_EXPERIMENTAL_CORPUS;
-  assert.deepEqual(snapshots.map(pin => pin.sourceId), ['br-anpd-res-15-2024', 'br-anpd-res-18-2024']);
+  assert.deepEqual(snapshots.map(pin => pin.sourceId), [
+    'br-anpd-res-15-2024', 'br-anpd-res-18-2024', 'br-planalto-lei-13709-2018',
+  ]);
+  assert.equal(snapshots.find(pin => pin.sourceId === LGPD_SOURCE_ID)?.acquiredUri, LGPD_SNAPSHOT_URI);
   assert.equal(extractor, 'dou-html@2');
   assert.equal(legalCertificationApproved, false);
   assert.equal(productionActivationApproved, false);
@@ -99,7 +103,7 @@ test('MVP selects exactly the two ANPD sources and leaves the active manifest le
 test('MVP reuses private pairs and renders the same documents in every offline profile', t => {
   const directory = mkdtempSync(join(tmpdir(), 'h9c-mvp-fixtures-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const fixtures = MVP_EXPERIMENTAL_CORPUS.snapshots.map((pin, index) =>
+  const fixtures = MVP_EXPERIMENTAL_CORPUS.snapshots.slice(0, 2).map((pin, index) =>
     writeFixture(directory, pin, 84 + index));
 
   const networkDenied = () => assert.fail('offline driver attempted a network operation');

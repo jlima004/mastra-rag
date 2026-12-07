@@ -11,7 +11,7 @@ import {
   makeOfflineChunkSet, RECURSIVE_PROXY_CONFIG, renderAwareChunkSetId, STRUCTURAL_PROXY_CONFIG,
 } from '../src/mastra/rag/processing/chunk.ts';
 import { DOU_EXTRACTOR_CANDIDATE } from '../src/mastra/rag/processing/dou-html.ts';
-import { evaluateDouCandidate, readSelectedDouPair, scalarBoundary } from '../src/mastra/rag/processing/dou-evaluation.ts';
+import { evaluateDouCandidate, readSelectedHtmlPair, scalarBoundary } from '../src/mastra/rag/processing/dou-evaluation.ts';
 import { RagProcessingError } from '../src/mastra/rag/processing/errors.ts';
 import type { NormalizedLegalDocument } from '../src/mastra/rag/processing/legal.ts';
 import { assessH9CQuarantinedResponse } from '../src/mastra/rag/processing/source-quarantine.ts';
@@ -76,7 +76,7 @@ function evaluate(
   directory: string, source: SourceManifestEntry, rawSha256: string, receiptSha256: string,
   repetitions: number,
 ) {
-  const { fetched, decoded, decodedSha256, receipt } = readSelectedDouPair(
+  const { fetched, decoded, decodedSha256, receipt } = readSelectedHtmlPair(
     directory, source, rawSha256, receiptSha256,
   );
   const legacy = assessH9CQuarantinedResponse(fetched, source);

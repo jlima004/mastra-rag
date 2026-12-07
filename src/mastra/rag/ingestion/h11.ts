@@ -14,8 +14,9 @@ import { withTransaction, type Pool, type Transaction } from './database.ts';
 import { IngestionError, OpsError } from './errors.ts';
 import { ingestValidatedDocument } from './ingest.ts';
 import { readProjection } from './projection.ts';
+import { LGPD_SOURCE_ID } from '../processing/lgpd.ts';
 import {
-  MVP_EXPERIMENTAL_CORPUS, MvpAdmissionError, validateMvpSnapshot,
+  MVP_EXPERIMENTAL_CORPUS, MvpAdmissionError, validateMvpSnapshot, type MvpSnapshotPin,
 } from '../processing/mvp-corpus.ts';
 import {
   RUNTIME_VECTOR_KEY_CONTRACT_SQL, RUNTIME_VECTOR_POLICIES_CONTRACT_SQL,
@@ -25,12 +26,16 @@ import {
 const APPROVED_PLANS = {
   'br-anpd-res-15-2024': { chunks: 40, measuredTokens: 9863, reservationTokens: 39452, batches: 1 },
   'br-anpd-res-18-2024': { chunks: 25, measuredTokens: 5034, reservationTokens: 20136, batches: 1 },
+  [LGPD_SOURCE_ID]: { chunks: 139, measuredTokens: 28976, reservationTokens: 109133, batches: 2 },
 } as const;
-export const MAX_PROVIDER_CALLS: 1 = 1;
 export type ApprovedSource = keyof typeof APPROVED_PLANS;
 
 export function isApprovedSource(sourceId: string): sourceId is ApprovedSource {
   return Object.hasOwn(APPROVED_PLANS, sourceId);
+}
+
+export function approvedProviderCallLimit(sourceId: ApprovedSource): 1 | 2 {
+  return APPROVED_PLANS[sourceId].batches;
 }
 
 export type H11Provider = Readonly<{
@@ -47,7 +52,7 @@ export const openAIH11Provider: H11Provider = {
   forExecution: () => createOpenAIEmbeddingProvider({ allowPaidCalls: true }),
 };
 
-export function approvedSnapshot(sourceId: string) {
+export function approvedSnapshot(sourceId: string): MvpSnapshotPin {
   const pin = MVP_EXPERIMENTAL_CORPUS.snapshots.find(pin => pin.sourceId === sourceId);
   if (!isApprovedSource(sourceId) || !pin) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
   return pin;
@@ -71,7 +76,7 @@ export function prepareApprovedPlan(input: ValidatedIngestionInput, provider: H1
     measuredTokens: plan.totalTokens,
     reservationTokens: plan.worstCaseTokenReservation,
     batches: plan.batches.length,
-    maxProviderCalls: MAX_PROVIDER_CALLS,
+    maxProviderCalls: approvedProviderCallLimit(sourceId),
   };
 }
 
@@ -218,7 +223,7 @@ export async function previewSnapshot(
     estimatedReservationMicroUsd: estimateH11EmbeddingCostMicroUsd(plan.worstCaseTokenReservation).toString(),
     initialBatches: plan.batches.length,
     policyMaxCalls: plan.batches.length ? plan.batches.length + RAG_LIMITS.MAX_JOB_ATTEMPTS - 1 : 0,
-    operationalCallLimit: MAX_PROVIDER_CALLS,
+    operationalCallLimit: approvedProviderCallLimit(sourceId),
     admission,
     pending, blocked,
   };
@@ -237,11 +242,14 @@ export async function executeApprovedIngestion(
   provider: H11Provider = openAIH11Provider,
 ) {
   if (!provider.hasCredential()) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
+  if (!isApprovedSource(sourceId)) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
   const input = validateMvpSnapshot(directory, approvedSnapshot(sourceId));
   const preview = await withReadOnlyCatalog(pool, async tx =>
     previewSnapshot(tx, input, await readPreflight(tx, provider), provider));
   if (preview.admission !== 'eligible_for_confirmation') throw new OpsError('H11_EXECUTION_PREFLIGHT_BLOCKED');
-  return ingestValidatedDocument(pool, provider.forExecution(), input, { maxProviderCalls: MAX_PROVIDER_CALLS, signal });
+  return ingestValidatedDocument(pool, provider.forExecution(), input, {
+    maxProviderCalls: approvedProviderCallLimit(sourceId), signal,
+  });
 }
 
 export function ingestionFailureCode(error: unknown): string {

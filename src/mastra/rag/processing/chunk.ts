@@ -1,12 +1,13 @@
 import { canonicalJson, chunkId, chunkSetId, documentVersionId, pipelineProfileId, sha256 } from '../contracts/ids.ts';
 import { RAG_LIMITS, type FetchedDocument, type SourceManifestEntry } from '../contracts/types.ts';
 import type { DOU_EXTRACTOR_CANDIDATE } from './dou-html.ts';
+import type { LGPD_EXTRACTOR } from './lgpd.ts';
 import { RagProcessingError } from './errors.ts';
 import type { LegalBlock, NormalizedLegalDocument } from './legal.ts';
 
 // Offline renderers need identity and context metadata, not a manifest entry.
 export type OfflineChunkSource = Pick<SourceManifestEntry, 'sourceId' | 'title'> & Readonly<{
-  extractor: SourceManifestEntry['extractor'] | typeof DOU_EXTRACTOR_CANDIDATE;
+  extractor: SourceManifestEntry['extractor'] | typeof DOU_EXTRACTOR_CANDIDATE | typeof LGPD_EXTRACTOR;
 }>;
 
 export type ChunkStrategy = 'legal-structure' | 'recursive-baseline';

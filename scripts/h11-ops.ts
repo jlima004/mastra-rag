@@ -4,7 +4,7 @@ import type { ValidatedIngestionInput } from '../src/mastra/rag/ingestion/catalo
 import type { Pool } from '../src/mastra/rag/ingestion/database.ts';
 import { OpsError } from '../src/mastra/rag/ingestion/errors.ts';
 import {
-  executeApprovedIngestion, ingestionFailureCode, isApprovedSource, MAX_PROVIDER_CALLS, readDocuments, readPreflight,
+  approvedProviderCallLimit, executeApprovedIngestion, ingestionFailureCode, isApprovedSource, readDocuments, readPreflight,
   type ApprovedSource,
 } from '../src/mastra/rag/ingestion/h11.ts';
 import { assertDirectOpenAITransport } from '../src/mastra/rag/embeddings/openai.ts';
@@ -18,7 +18,7 @@ export { readPreflight };
 type Command =
   | { kind: 'preflight' }
   | { kind: 'dry-run'; directory: string }
-  | { kind: 'execute'; directory: string; sourceId: ApprovedSource; maxProviderCalls: 1 };
+  | { kind: 'execute'; directory: string; sourceId: ApprovedSource; maxProviderCalls: 1 | 2 };
 
 export function parseH11Command(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === 'preflight') return { kind: 'preflight' };
@@ -26,8 +26,11 @@ export function parseH11Command(args: readonly string[]): Command {
     return { kind: 'dry-run', directory: args[1] };
   }
   if (args.length === 5 && args[0] === 'execute' && isApprovedSource(args[1]) && directoryArg(args[2]) &&
-      args[3] === '--confirm-paid-openai' && args[4] === `--max-provider-calls=${MAX_PROVIDER_CALLS}`) {
-    return { kind: 'execute', directory: args[2], sourceId: args[1], maxProviderCalls: MAX_PROVIDER_CALLS };
+      args[3] === '--confirm-paid-openai') {
+    const maxProviderCalls = approvedProviderCallLimit(args[1]);
+    if (args[4] === `--max-provider-calls=${maxProviderCalls}`) {
+      return { kind: 'execute', directory: args[2], sourceId: args[1], maxProviderCalls };
+    }
   }
   throw new OpsError('H11_COMMAND_INVALID');
 }

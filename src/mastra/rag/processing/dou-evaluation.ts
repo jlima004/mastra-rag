@@ -26,7 +26,7 @@ function invalidEvidence(): never {
   throw new Error('H9C_C2_INVALID_EVIDENCE');
 }
 
-export function readSelectedDouPair(
+export function readSelectedHtmlPair(
   directory: string, source: SourceManifestEntry, rawSha256: string, receiptSha256: string,
 ) {
   const archive = openH9CPrivateArchiveDirectory(directory);
@@ -83,7 +83,7 @@ export function scalarBoundary(text: string, index: number): boolean {
   return !(unit >= 0xdc00 && unit <= 0xdfff);
 }
 
-function summarizeNormalized(doc: NormalizedLegalDocument) {
+export function summarizeNormalized(doc: NormalizedLegalDocument) {
   const structuralCounts = { heading: 0, article: 0, paragraph: 0, inciso: 0, alinea: 0, preamble: 0 };
   const explicitUnitLocators = new Set<string>();
   const headingDigests = new Map<string, string>();
