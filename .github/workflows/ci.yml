@@ -149,8 +149,14 @@ jobs:
 
           documents_url='http://127.0.0.1:4122/internal/rag/documents'
           workflow_url='http://127.0.0.1:4122/api/workflows/document-ingestion'
+          graph_url='http://127.0.0.1:4122/api/workflows/knowledge-graph-build'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$documents_url")" = '401'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$workflow_url")" = '401'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$graph_url")" = '401'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --request POST --header 'Content-Type: application/json' --data '{}' "$graph_url/create-run")" = '401'
+          curl --silent --fail --header "Authorization: Bearer ${RAG_SERVER_API_TOKEN}" "$graph_url" \
+            | grep -Fq 'prepare-or-persist-knowledge-graph'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
             --request POST --header 'Content-Type: application/json' --data '{}' "$workflow_url/create-run")" = '401'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
@@ -254,7 +260,7 @@ jobs:
         env:
           E1_LOCAL_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/test-e1-h6-postgrest-local.sh
-      - name: Verify durable ingestion, erasure and retrieval with simulated embeddings
+      - name: Verify durable ingestion, retrieval and the local graph migration
         env:
           E1_LOCAL_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/test-e2-local.sh

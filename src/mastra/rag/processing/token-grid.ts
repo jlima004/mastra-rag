@@ -206,7 +206,7 @@ function splitTokenWindow(
   return out;
 }
 
-export function tokenGridPipelineProfile(source: OfflineChunkSource, config: H9TokenGridConfig) {
+export function tokenGridPipelineProfile(source: Pick<OfflineChunkSource, 'extractor'>, config: H9TokenGridConfig) {
   return {
     chunker: {
       strategy: config.strategy,

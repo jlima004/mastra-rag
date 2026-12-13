@@ -1,6 +1,7 @@
 import { Mastra } from '@mastra/core/mastra';
 import { createDocumentsRoute, documentIngestionRuntime } from './rag/ingestion/runtime.ts';
 import { createDocumentIngestionWorkflow, DOCUMENT_INGESTION_ID } from './rag/ingestion/workflow.ts';
+import { createKnowledgeGraphBuildWorkflow, KNOWLEDGE_GRAPH_BUILD_ID } from './rag/graph/workflow.ts';
 import { createRagAgent, RAG_AGENT_ID } from './rag/agent/agent.ts';
 import { createRetrievalRoute } from './rag/retrieval/route.ts';
 import { createServerAuth } from './security/server-auth.ts';
@@ -12,7 +13,10 @@ export const mastra = new Mastra({
   // Turso persists runtime state; Supabase pgvector remains independent.
   storage: createRuntimeStorage(),
   agents: { [RAG_AGENT_ID]: createRagAgent() },
-  workflows: { [DOCUMENT_INGESTION_ID]: createDocumentIngestionWorkflow(documentIngestionRuntime) },
+  workflows: {
+    [DOCUMENT_INGESTION_ID]: createDocumentIngestionWorkflow(documentIngestionRuntime),
+    [KNOWLEDGE_GRAPH_BUILD_ID]: createKnowledgeGraphBuildWorkflow(documentIngestionRuntime.getPool),
+  },
   server: {
     middleware: [{
       path: '/api/agents/*',

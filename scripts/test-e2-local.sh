@@ -29,3 +29,6 @@ node --experimental-strip-types --test scripts/test-e2-budget-local.ts
 
 sql < supabase/migrations/20261203190927_rag_query_embedding_jobs.sql
 node --experimental-strip-types --test scripts/test-retrieval-local.ts
+
+# Rehearse the graph schema only against this same disposable PostgreSQL.
+sql < supabase/migrations/20261213120000_rag_knowledge_graph.sql
