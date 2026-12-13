@@ -96,7 +96,7 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
       return { vectors: inputs.map(lexicalVector), usage: { tokens: 1 } };
     },
   };
-  const run = (query: string, strategy: 'vector' | 'graph', sourceIds?: string[],
+  const run = (query: string, strategy: 'vector' | 'diversified' | 'graph', sourceIds?: string[],
     store: Parameters<typeof retrievePublishedChunks>[0]['vector'] = vector) => retrievePublishedChunks({
     vector: store, provider, request: parseRetrievalRequest({ query, topK: 18, sourceIds })!,
     signal: new AbortController().signal, namespace: 'public', strategy,
@@ -105,8 +105,9 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
     return {
       pool: vector.pool,
       async query(params: Parameters<typeof vector.query>[0]) {
+        const sets = (params.filter as { chunk_set_id: { $in: string[] } }).chunk_set_id.$in;
         const query = params.queryVector!;
-        return ids.map(id => {
+        return ids.filter(id => sets.includes(chunkById.get(id)!.catalog.set.chunk_set_id)).map(id => {
           const { catalog } = chunkById.get(id)!;
           const simulated = vectors.get(id)!;
           return {
@@ -237,10 +238,16 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
     }));
     assert.ok(observed.some(edge => edge.kind === 'reference' && edge.from.chunk_set_id !== edge.to.chunk_set_id));
     assert.ok(observed.some(edge => edge.kind === 'contains' && edge.depth === 2 && edge.to.kind === 'paragraph'));
-    const deepSeed = catalogs[1].chunks.find(c => c.legal_unit_ids.some(id => id.includes('anpd-res-18-2024:anexo1:art16:inc')))!;
-    const deeper = await run('Quais são as atividades do encarregado?', 'graph', undefined, withRecordedSeeds([deepSeed.chunk_id], 0));
-    assert.ok(deeper.graph!.traversed.some(edge => edge.kind === 'contains' && nodes.get(edge.toNodeId)?.kind === 'inciso'));
-    assert.ok(observed.every(edge => edge.depth <= 2 && edge.to.kind !== 'version' && edge.to.kind !== 'document'));
+    const versionEdges = observed.filter(edge => edge.to.kind === 'version');
+    assert.ok(versionEdges.length > 0);
+    assert.ok(versionEdges.every(edge => edge.depth === 1 && edge.kind === 'reference' && edge.direction === 'forward'));
+    for (const versionEdge of versionEdges) {
+      const devices = observed.filter(edge => edge.fromNodeId === versionEdge.toNodeId);
+      assert.ok(devices.length <= 2);
+      assert.ok(devices.every(edge => edge.depth === 2 && edge.kind === 'contains' && edge.to.kind === 'article'));
+    }
+    assert.ok(observed.some(edge => edge.from.kind === 'version' && edge.to.kind === 'article'));
+    assert.ok(observed.every(edge => edge.depth <= 2 && edge.to.kind !== 'document'));
     const destinations = graph.traversed.map(edge => edge.toNodeId);
     assert.equal(new Set(destinations).size, destinations.length);
     assert.ok(destinations.every(id => !graph.seeds.some(seedNode => seedNode.nodeId === id)));
@@ -254,6 +261,32 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
     assert.ok((await run(scenario, 'graph', [catalogs[0].source.source_id], withRecordedSeeds([seed.chunk_id], 0)))
       .results.every(hit => hit.citation.sourceId === catalogs[0].source.source_id));
     assert.deepEqual(await run(scenario, 'vector'), regular);
+  });
+
+  await t.test('recovers complementary sources when the global vector query is concentrated', async () => {
+    const concentration = {
+      pool: vector.pool,
+      query(params: Parameters<typeof vector.query>[0]) {
+        const sets = (params.filter as { chunk_set_id: { $in: string[] } }).chunk_set_id.$in;
+        return vector.query(sets.length === 1 ? params : {
+          ...params, filter: { chunk_set_id: { $in: [catalogs[0].set.chunk_set_id] } },
+        });
+      },
+    };
+    const before = embeddingCalls;
+    const question = 'Como o encarregado auxilia o controlador na comunicação de incidente de segurança?';
+    const baseline = await run(question, 'vector', undefined, concentration);
+    const diversified = await run(question, 'diversified', undefined, concentration);
+    const graph = await run(question, 'graph', undefined, concentration);
+    assert.equal(embeddingCalls, before + 3);
+    assert.equal(new Set(baseline.results.map(hit => hit.citation.documentId)).size, 1);
+    assert.ok(diversified.results.some(hit => hit.citation.documentId === catalogs[1].document.document_id));
+    assert.ok(graph.graph?.seeds.some(seed => chunkById.get(seed.chunkId)?.catalog === catalogs[1]));
+    assert.deepEqual(graph.results.slice(0, 4), diversified.results.slice(0, 4));
+
+    const focused = await run('Segundo a LGPD, quando o titular pode revogar o consentimento?', 'diversified');
+    assert.equal(focused.results[0].citation.documentId, catalogs[2].document.document_id);
+    assert.ok(focused.results.slice(0, 5).filter(hit => hit.citation.documentId === catalogs[2].document.document_id).length >= 4);
   });
 
   await t.test('preserves abstention, eight literal passages and one simulated generation per call', async () => {
@@ -282,58 +315,81 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
     assert.doesNotMatch(JSON.stringify(reports), /sobremesa|Como se aplica|Ponto de controle/);
   });
 
-  const traceDirectory = process.env.RAG_STEP_O_TRACE_DIR;
-  await t.test('replays historic candidate and proposal losses using the private Step O evidence',
-    { skip: !traceDirectory }, async () => {
-      type Candidate = { chunkId: string; articleIds: string[] };
-      type Passage = { id: number; chunkId: string; charStart: number; charEnd: number; units: string[] };
-      type Replay = {
-        id: string; candidates: Candidate[]; passages: Passage[];
-        diag: {
-          outcome: string; selectedIds: number[];
-          points: { point: number; passageIds: number[] }[];
-          rejectedReferences: { point: number; reason: string; passageId?: number }[];
-        };
+  const traceDirectory = process.env.RAG_STEP_P4_TRACE_DIR ?? process.env.RAG_STEP_O_TRACE_DIR;
+  await t.test('compares three offline strategies on unchanged Gold v3 and replays available historical proposals', async () => {
+    type Replay = {
+      id: string;
+      passages: { id: number; chunkId: string; charStart: number; charEnd: number }[];
+      diag: {
+        outcome: string;
+        points: { point: number; passageIds: number[] }[];
+        rejectedReferences: { point: number; reason: string; passageId?: number }[];
       };
-      const stored: Replay[] = JSON.parse(await readFile(join(traceDirectory!, 'joined.json'), 'utf8'));
-      const gold = (await readFile('eval/retrieval/gold-v3.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-      const before = embeddingCalls;
-      for (const entry of stored) {
-        const question = gold.find(row => row.id === entry.id);
-        assert.ok(question);
-        const initial = entry.candidates.map(c => c.chunkId);
-        assert.ok(initial.every(id => chunkById.has(id)));
-        const result = await run(question.query, 'graph', undefined, withRecordedSeeds(initial));
-        assert.deepEqual(result.graph?.initial.map(c => c.chunkId), initial);
-        const prepared = prepareEvidence(result.results);
-        const newIds = new Map([...prepared.byId].map(([id, p]) => [`${p.chunkId}:${p.charStart}:${p.charEnd}`, id]));
-        const priorIds = new Map(entry.passages.map(p => [p.id, newIds.get(`${p.chunkId}:${p.charStart}:${p.charEnd}`)]));
-        const proposals = entry.diag.points.map(point => ({
+    };
+    type Gold = { id: string; query: string; essential_points: { article: string }[] };
+    const stored: Replay[] = traceDirectory ? JSON.parse(await readFile(join(traceDirectory, 'joined.json'), 'utf8')) : [];
+    const gold: Gold[] = (await readFile('eval/retrieval/gold-v3.jsonl', 'utf8')).trim().split('\n')
+      .map(line => JSON.parse(line));
+    assert.equal(gold.length, 7);
+    if (traceDirectory) {
+      assert.deepEqual(stored.map(row => row.id).sort(), gold.map(row => row.id).sort());
+      assert.ok(stored.every(row => row.passages.every(p => chunkById.has(p.chunkId))));
+    }
+    const sourceLabels = ['Res. 15', 'Res. 18', 'LGPD'];
+    const before = embeddingCalls;
+    for (const question of gold) {
+      const comparisons = [];
+      const results = await Promise.all((['vector', 'diversified', 'graph'] as const).map(async strategy => ({
+        strategy, response: await run(question.query, strategy),
+      })));
+      const diversifiedIds = new Set(results[1].response.results.map(hit => hit.chunkId));
+      const diversifiedSpans = new Set([...prepareEvidence(results[1].response.results).byId.values()].map(p => p.key));
+      assert.deepEqual(results[2].response.graph?.initial.map(hit => hit.chunkId), [...diversifiedIds]);
+      const prior = stored.find(row => row.id === question.id);
+      for (const { strategy, response } of results) {
+        const candidates = response.results;
+        const prepared = prepareEvidence(candidates);
+        const expected = [...new Set(question.essential_points.map(point => point.article))];
+        const first = candidates.find(hit => hit.citation.articleIds.some(id => expected.includes(id)))?.rank;
+        const retrieved = new Set(candidates.flatMap(c => c.citation.articleIds));
+        const sources = candidates.map(hit => sourceLabels[catalogs.findIndex(c =>
+          c.document.document_id === hit.citation.documentId)]);
+        const graphOnly = new Set(strategy === 'graph' ? candidates.filter(hit => !diversifiedIds.has(hit.chunkId))
+          .map(hit => hit.chunkId) : []);
+        assert.ok(candidates.length <= 18 && graphOnly.size <= 6);
+        const spanKey = (chunkId: string, start: number, end: number) => {
+          const { catalog } = chunkById.get(chunkId)!;
+          return JSON.stringify([catalog.document.document_id, catalog.version.version_id, start, end]);
+        };
+        const newIds = new Map([...prepared.byId].map(([id, p]) => [p.key, id]));
+        const priorIds = new Map(prior?.passages.map(p => [p.id, newIds.get(spanKey(p.chunkId, p.charStart, p.charEnd))]));
+        const points = prior?.diag.points.map(point => ({
           ponto: String(point.point),
-          passagens: [...point.passageIds, ...entry.diag.rejectedReferences.flatMap(ref =>
+          passagens: [...point.passageIds, ...prior.diag.rejectedReferences.flatMap(ref =>
             ref.point === point.point && ref.reason === 'selection_limit' && ref.passageId ? [ref.passageId] : [])]
             .flatMap(oldId => priorIds.get(oldId) ?? []),
         }));
-        const replay = formatEvidence({ pontos: proposals }, prepared.byId);
-        assert.ok(replay.selectedIds.length <= 8);
-        if (entry.diag.outcome === 'model_abstained') assert.equal(replay.text, INSUFFICIENT_CONTEXT);
-        const expectedArticles = [...new Set<string>(question.essential_points.map((point: { article: string }) => point.article))];
-        const beforeArticles = new Set(entry.candidates.flatMap(c => c.articleIds));
-        const afterArticles = new Set(result.results.flatMap(c => c.citation.articleIds));
-        console.log('STEP_P_REPLAY ' + JSON.stringify({
-          id: entry.id, initialSources: [...new Set(initial.map(id => chunkById.get(id)!.catalog.source.source_id))],
-          finalSources: [...new Set(result.results.map(c => c.citation.sourceId))],
-          added: result.results.filter(hit => !initial.includes(hit.chunkId)).length,
-          expectedArticlesBefore: expectedArticles.filter(id => beforeArticles.has(id)).length,
-          expectedArticlesAfter: expectedArticles.filter(id => afterArticles.has(id)).length,
-          expectedArticlesTotal: expectedArticles.length,
-          initialSelected: entry.diag.selectedIds.length, replaySelected: replay.selectedIds.length,
-          selectionLimit: replay.rejectedReferences.filter(ref => ref.reason === 'selection_limit').length,
-          outcome: replay.outcome,
-        }));
+        const replay = points && formatEvidence({ pontos: points }, prepared.byId);
+        assert.ok(!replay || replay.selectedIds.length <= 8);
+        if (prior?.diag.outcome === 'model_abstained') assert.equal(replay?.text, INSUFFICIENT_CONTEXT);
+        comparisons.push({
+          strategy, sourceCounts: sourceLabels.map(label => sources.filter(source => source === label).length),
+          expectedArticles: expected.filter(id => retrieved.has(id)).length, total: expected.length, first: first ?? null,
+          seedsBySource: response.graph && sourceLabels.map((_, index) => response.graph!.seeds.filter(seed =>
+            chunkById.get(seed.chunkId)!.catalog === catalogs[index]).length),
+          graphOnly: graphOnly.size,
+          replaySelected: replay?.selectedIds.length,
+          replayNewGraphSpans: replay?.selectedIds.filter(id => {
+            const passage = prepared.byId.get(id)!;
+            return graphOnly.has(passage.chunkId) && !diversifiedSpans.has(passage.key);
+          }).length,
+          replayOutcome: replay?.outcome,
+        });
       }
-      assert.equal(embeddingCalls, before + stored.length);
-    });
+      console.log('STEP_Q_COMPARISON ' + JSON.stringify({ id: question.id, comparisons }));
+    }
+    assert.equal(embeddingCalls, before + gold.length * 3);
+  });
 
   await t.test('excludes superseded and unpublished versions before rebuilding, and refuses a stale preview', async () => {
     const old = catalogs[2];
@@ -363,6 +419,8 @@ test('Step P on an empty disposable PostgreSQL 17 with the frozen S512 corpus', 
     });
     const result = await run(scenario, 'graph', undefined, withRecordedSeeds([seed.chunk_id], 0));
     assert.ok(result.results.every(hit => hit.citation.documentId !== old.document.document_id));
+    const diversified = await run(scenario, 'diversified');
+    assert.ok(diversified.results.every(hit => hit.citation.documentId !== old.document.document_id));
     const oldNodes = new Set(expected.nodes.filter(node => node.chunk_set_id === old.set.chunk_set_id).map(node => node.node_id));
     assert.ok(result.graph?.traversed.every(edge => !oldNodes.has(edge.fromNodeId) && !oldNodes.has(edge.toNodeId)));
     assert.equal((await execute(expected.fingerprint)).status, 'failed');

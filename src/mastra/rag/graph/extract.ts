@@ -54,7 +54,7 @@ function identity(...parts: unknown[]) {
 
 // Recover legal block scopes from the existing E2 normalized text and cross-check
 // every normative locator against the original S512 span membership.
-function readBlocks(publication: PublishedGraphInput): LegalBlock[] {
+export function readGraphBlocks(publication: Pick<PublishedGraphInput, 'normalized_text' | 'source_id'>): LegalBlock[] {
   const text = publication.normalized_text;
   const paragraphs = text.split('\n\n');
   const isAnnex = (line: string) => /^ANEXO(?:\s|$)/iu.test(line);
@@ -104,7 +104,7 @@ function readPublication(publication: PublishedGraphInput) {
     return value;
   }
   node('$version');
-  const blocks = readBlocks(publication);
+  const blocks = readGraphBlocks(publication);
   const firstByLocator = new Map<string, LegalBlock>();
   for (const block of blocks) {
     if (LOCATOR.test(block.locator) && !firstByLocator.has(block.locator)) {

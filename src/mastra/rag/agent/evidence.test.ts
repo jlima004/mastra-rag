@@ -51,7 +51,9 @@ const hit: Parameters<typeof prepareEvidence>[0][number] = {
     locator: { charStart: 100, charEnd: 100 + text.length },
   },
 };
-const { byId } = prepareEvidence([hit, { ...hit, chunkId: 'overlap', rank: 2 }]);
+const { byId } = prepareEvidence([hit]);
+// A stored proposal can use older passage IDs that shared a span.
+for (const [id, passage] of [...byId]) byId.set(id + 10, { ...passage, chunkId: 'overlap' });
 
 test('selection_limit alone keeps a point supported despite overflowing and duplicate references', () => {
   const result = formatEvidence(points([[1, 11, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]), byId);
@@ -96,4 +98,27 @@ test('invalid references still make an otherwise supported selection partial', (
   const noEvidence = formatEvidence(points([[21, '1']]), byId);
   assert.equal(noEvidence.outcome, 'evidence_rejected');
   assert.equal(noEvidence.text, INSUFFICIENT_CONTEXT);
+});
+
+test('offers each literal span once and exposes its source to the selector', () => {
+  const input = prepareEvidence([hit, { ...hit, chunkId: 'overlap', rank: 2 }]);
+  assert.equal(input.trechos.length, 1);
+  assert.equal(input.trechos[0].fonte, hit.citation.title);
+  assert.equal(input.trechos[0].passagens.length, 10);
+  assert.equal(input.byId.size, 10);
+  assert.deepEqual(input.retrieval[0].passageIds, input.retrieval[1].passageIds);
+});
+
+test('signals declared coverage gaps and indispensable excerpts cut by the server limit', () => {
+  const result = formatEvidence({ pontos: [
+    { ponto: 'Condição sem prova', passagens: [1], lacuna: true },
+    { ponto: 'Regra com exceções', passagens: [2, 3, 4, 5, 6, 7, 8, 9], lacuna: false },
+  ] }, byId);
+  assert.equal(result.outcome, 'partial');
+  assert.equal(result.selectedIds.length, 8);
+  assert.ok(result.points.every(point => point.gap));
+  assert.ok(result.text.startsWith(PARTIAL_CONTEXT));
+  assert.equal(formatEvidence({ pontos: [
+    { ponto: 'Fora do escopo', passagens: [], lacuna: true },
+  ] }, byId).text, INSUFFICIENT_CONTEXT);
 });
