@@ -35,7 +35,7 @@ type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
   retrieval: ReturnType<typeof prepareEvidence>['retrieval'];
   passages: {
     id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean;
-    rejection?: 'generation_unavailable' | 'invalid_proposal' | 'selection_limit' | 'duplicate_span' | 'not_proposed';
+    rejection?: 'generation_unavailable' | 'invalid_proposal' | 'selection_limit' | 'not_proposed';
   }[];
   generationUsage?: GenerationUsage;
   graph?: NonNullable<Awaited<ReturnType<RetrieveForAgent>>['graph']>;
@@ -90,13 +90,11 @@ function createRagModel(
       Object.assign(diagnostic, selection);
       const selected = new Set(selection.selectedIds);
       const limited = new Set(selection.rejectedReferences.map(ref => ref.passageId));
-      const selectedSpans = new Set(selection.selectedIds.map(id => byId.get(id)?.key));
       for (const passage of diagnostic.passages) {
         passage.selected = selected.has(passage.id);
         if (!response.graph) continue;
         if (passage.selected) delete passage.rejection;
         else if (limited.has(passage.id)) passage.rejection = 'selection_limit';
-        else if (selectedSpans.has(byId.get(passage.id)?.key)) passage.rejection = 'duplicate_span';
         else passage.rejection = selection.outcome === 'evidence_rejected' ? 'invalid_proposal' : 'not_proposed';
       }
       return text;

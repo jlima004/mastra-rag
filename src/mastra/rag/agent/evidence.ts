@@ -35,6 +35,7 @@ export function prepareEvidence(hits: RetrievalResult[]) {
   const trechos: EvidenceInput['trechos'] = [];
   const byId = new Map<number, Passage>();
   const retrieval = [];
+  const offered = new Map<string, number>();
   for (const hit of hits) {
     const citation = citationLabel(hit);
     const { chunkId, rank, score } = hit;
@@ -55,30 +56,40 @@ export function prepareEvidence(hits: RetrievalResult[]) {
       offset += block.length + 2;
       if (!texto) continue;
 
-      const id = byId.size + 1;
       const end = start + texto.length;
+      const key = JSON.stringify([documentId, versionId, start, end]);
+      const previous = offered.get(key);
+      if (previous !== undefined) {
+        passageIds.push(previous);
+        continue;
+      }
+
+      const id = byId.size + 1;
       const rendered = `> “${escapeMarkdown(texto)}”\n\n${citation} · passagem ${start}–${end}`;
       byId.set(id, { chunkId, charStart: start, charEnd: end, rendered,
-        key: JSON.stringify([documentId, versionId, start, end]),
+        key,
         provision: JSON.stringify([documentId, articleIds]),
         articleOpening: /^Art\.\s*\d/.test(texto) });
+      offered.set(key, id);
       passageIds.push(id);
       passagens.push({ id, texto });
     }
-    if (passagens.length) trechos.push({ passagens });
+    if (passagens.length) trechos.push({ fonte: hit.citation.title, passagens });
   }
   return { trechos, byId, retrieval };
 }
 
-function isPoint(value: unknown): value is { ponto: string; passagens: unknown[] } {
-  return !!value && typeof value === 'object' && Object.keys(value).length === 2 &&
+function isPoint(value: unknown): value is { ponto: string; passagens: unknown[]; lacuna?: boolean } {
+  return !!value && typeof value === 'object' &&
+    Object.keys(value).every(key => key === 'ponto' || key === 'passagens' || key === 'lacuna') &&
     'ponto' in value && typeof value.ponto === 'string' && value.ponto.trim().length > 0 &&
-    'passagens' in value && Array.isArray(value.passagens);
+    'passagens' in value && Array.isArray(value.passagens) &&
+    (!('lacuna' in value) || typeof value.lacuna === 'boolean');
 }
 
 export function formatEvidence(output: unknown, byId: ReadonlyMap<number, Passage>) {
   const selected = new Map<string, number>();
-  const points: { point: number; passageIds: number[]; status: 'supported' | 'unsupported' }[] = [];
+  const points: { point: number; passageIds: number[]; status: 'supported' | 'unsupported'; gap?: true }[] = [];
   const rejectedReferences: {
     point: number; reference: number; passageId?: number; reason: 'unknown_passage' | 'selection_limit';
   }[] = [];
@@ -148,11 +159,14 @@ export function formatEvidence(output: unknown, byId: ReadonlyMap<number, Passag
         renderedIds.add(id);
       }
     }
-    points.push({ point, passageIds: [...passageIds], status: passageIds.size ? 'supported' : 'unsupported' });
+    const hasGap = modelPoints[index].lacuna === true || (modelPoints[index].lacuna === false &&
+      refs.some(ref => ref && !selected.has(ref.key)));
+    points.push({ point, passageIds: [...passageIds], status: passageIds.size ? 'supported' : 'unsupported',
+      ...(hasGap ? { gap: true as const } : {}) });
   }
 
   const selectedIds = [...renderedIds];
-  const partial = points.some(point => point.status === 'unsupported') ||
+  const partial = points.some(point => point.status === 'unsupported' || point.gap) ||
     rejectedReferences.some(ref => ref.reason === 'unknown_passage');
   const modelAbstained = !selectedIds.length && rejectedReferences.length === 0;
   const outcome = selectedIds.length ? (partial ? 'partial' : 'answered')

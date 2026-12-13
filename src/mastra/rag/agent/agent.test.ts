@@ -272,7 +272,7 @@ test('keeps original blocks and flags invalid references', async () => {
   const agent = createRagAgent(async () => ({
     spaceId, status: 'ok', results: [hit(3, 1, `${passages[3]}\n\n${condition}`), invalid],
   }), () => async input => {
-    assert.deepEqual(input.trechos, [{ passagens: [{ id: 1, texto: passages[3] }, { id: 2, texto: condition }] }]);
+    assert.deepEqual(input.trechos.map(group => group.passagens), [[{ id: 1, texto: passages[3] }, { id: 2, texto: condition }]]);
     return { output: { pontos: [
       { ponto: 'Regra', passagens: [1, 999] },
       { ponto: 'Condição', passagens: [2, 2] },
@@ -371,7 +371,7 @@ test('sends document injection as isolated data and refuses an injected referenc
       { role: 'system', content: GENERATION_INSTRUCTIONS },
       { role: 'user', content: JSON.stringify({
         pergunta: 'Qual é a regra?',
-        trechos: [{ passagens: [{ id: 1, texto: injected }] }],
+        trechos: [{ fonte: hit(3, 1, injected).citation.title, passagens: [{ id: 1, texto: injected }] }],
       }) },
     ]);
     return Response.json({
