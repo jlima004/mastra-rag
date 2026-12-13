@@ -27,17 +27,18 @@ type RetrievalRequest = NonNullable<ReturnType<typeof parseRetrievalRequest>>;
 type RetrieveForAgent = (request: RetrievalRequest, signal: AbortSignal) =>
   ReturnType<typeof retrievePublishedChunks>;
 
-const runtimeRetrieve: RetrieveForAgent = (request, signal) =>
-  retrievePublishedChunks({ ...loadRetrievalDependencies(), request, signal, namespace: 'public' });
-
 type Selection = Omit<ReturnType<typeof formatEvidence>, 'text'>;
 type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
   outcome: Selection['outcome'] | 'no_context' | 'disabled' | 'invalid_question' |
     'retrieval_failed' | 'generation_failed' | 'aborted';
   configuredTopK: RetrievalTopK;
   retrieval: ReturnType<typeof prepareEvidence>['retrieval'];
-  passages: { id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean }[];
+  passages: {
+    id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean;
+    rejection?: 'generation_unavailable' | 'invalid_proposal' | 'selection_limit' | 'duplicate_span' | 'not_proposed';
+  }[];
   generationUsage?: GenerationUsage;
+  graph?: NonNullable<Awaited<ReturnType<RetrieveForAgent>>['graph']>;
 };
 type ReportEvidence = (diagnostic: EvidenceDiagnostic) => void;
 
@@ -67,10 +68,14 @@ function createRagModel(
       diagnostic.outcome = 'retrieval_failed';
       signal.throwIfAborted();
       const response = await retrieve(request, signal);
+      if (response.graph) diagnostic.graph = response.graph;
       const { trechos, byId, retrieval } = prepareEvidence(response.results.slice(0, topK));
       diagnostic.retrieval = retrieval;
       diagnostic.passages = [...byId].map(([id, { chunkId, charStart, charEnd }]) =>
-        ({ id, chunkId, charStart, charEnd, selected: false }));
+        ({
+          id, chunkId, charStart, charEnd, selected: false,
+          ...(response.graph ? { rejection: 'generation_unavailable' as const } : {}),
+        }));
       signal.throwIfAborted();
       if (!byId.size) {
         diagnostic.outcome = retrieval.length ? 'evidence_rejected' : 'no_context';
@@ -84,7 +89,16 @@ function createRagModel(
       const { text, ...selection } = formatEvidence(output, byId);
       Object.assign(diagnostic, selection);
       const selected = new Set(selection.selectedIds);
-      for (const passage of diagnostic.passages) passage.selected = selected.has(passage.id);
+      const limited = new Set(selection.rejectedReferences.map(ref => ref.passageId));
+      const selectedSpans = new Set(selection.selectedIds.map(id => byId.get(id)?.key));
+      for (const passage of diagnostic.passages) {
+        passage.selected = selected.has(passage.id);
+        if (!response.graph) continue;
+        if (passage.selected) delete passage.rejection;
+        else if (limited.has(passage.id)) passage.rejection = 'selection_limit';
+        else if (selectedSpans.has(byId.get(passage.id)?.key)) passage.rejection = 'duplicate_span';
+        else passage.rejection = selection.outcome === 'evidence_rejected' ? 'invalid_proposal' : 'not_proposed';
+      }
       return text;
     } catch {
       if (signal.aborted) {
@@ -159,11 +173,28 @@ class RagAgent extends Agent {
     });
     this.#prepareStep = ({ tracingContext }) => ({
       model: createRagModel(retrieve, generation, topK, diagnostic => {
-        tracingContext?.currentSpan?.createEventSpan({
-          name: 'RAG evidence selection',
-          type: SpanType.GENERIC,
-          metadata: diagnostic,
-        });
+        const span = tracingContext?.currentSpan;
+        const { graph, ...selection } = diagnostic;
+        span?.createEventSpan({ name: 'RAG evidence selection', type: SpanType.GENERIC, metadata: selection });
+        if (span && graph) {
+          span.createEventSpan({
+            name: 'RAG graph candidates', type: SpanType.GENERIC,
+            metadata: { initial: graph.initial, final: graph.final },
+          });
+          const events = [
+            ['RAG graph seeds', graph.seeds],
+            ['RAG graph traversal', graph.traversed],
+            ['RAG graph expansion', graph.expanded],
+            ['RAG graph passage decisions', diagnostic.passages],
+          ] as const;
+          for (const [name, items] of events) {
+            for (let offset = 0; offset < items.length; offset += 8) {
+              span.createEventSpan({ name, type: SpanType.GENERIC, metadata: {
+                offset, items: items.slice(offset, offset + 8),
+              } });
+            }
+          }
+        }
         report?.(diagnostic);
       }),
     });
@@ -196,10 +227,17 @@ class RagAgent extends Agent {
 }
 
 export function createRagAgent(
-  retrieve: RetrieveForAgent = runtimeRetrieve,
+  retrieve?: RetrieveForAgent,
   generation = loadGeneration,
   report?: ReportEvidence,
   environment = process.env,
 ) {
-  return new RagAgent(retrieve, generation, readRetrievalTopK(environment.RAG_RETRIEVAL_TOP_K), report);
+  const strategy = environment.RAG_RETRIEVAL_STRATEGY ?? 'vector';
+  if (strategy !== 'vector' && strategy !== 'graph') {
+    throw new Error('RAG_RETRIEVAL_STRATEGY must be vector or graph.');
+  }
+  const topK = strategy === 'graph' ? 18 : readRetrievalTopK(environment.RAG_RETRIEVAL_TOP_K);
+  return new RagAgent(retrieve ?? ((request, signal) => retrievePublishedChunks({
+    ...loadRetrievalDependencies(), request, signal, namespace: 'public', strategy,
+  })), generation, topK, report);
 }

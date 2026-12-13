@@ -24,7 +24,7 @@ export type NormalizedLegalDocument = Readonly<{
   blocks: readonly LegalBlock[];
 }>;
 
-function romanToDecimal(roman: string): number | null {
+export function romanToDecimal(roman: string): number | null {
   const digits: Record<string, number> = { I:1, V:5, X:10, L:50, C:100, D:500, M:1000 };
   const upper = roman.toUpperCase();
   let value = 0;
@@ -54,7 +54,7 @@ export function parseArticleLocator(text: string, prefix: string): string | null
     (match[2] ? '-' + match[2].toLowerCase() : '');
 }
 
-function getPrefix(source: SourceManifestEntry): string {
+function getPrefix(source: Pick<SourceManifestEntry, 'sourceId'>): string {
   if (source.sourceId === 'br-planalto-lei-13709-2018') return 'lgpd';
   return source.sourceId.replace(/^br-/, '').replace(/[^a-z0-9]+/g, '-');
 }
@@ -79,7 +79,7 @@ function amendments(text: string): readonly string[] {
  */
 export function normalizeLegalBlocks(
   raw: readonly RawLegalBlock[],
-  source: SourceManifestEntry,
+  source: Pick<SourceManifestEntry, 'sourceId'>,
 ): NormalizedLegalDocument {
   if (!Array.isArray(raw) || !raw.length) throw new RagProcessingError('EXTRACT_EMPTY');
   const prefix = getPrefix(source);
