@@ -2,6 +2,51 @@
 
 Mastra TypeScript project for document-grounded RAG using [Supabase PostgreSQL / pgvector](https://supabase.com/docs/guides/ai) and [Mastra PgVector](https://mastra.ai/integrations/vectors/pg).
 
+## Lastro LGPD · Interface privada de pesquisa
+
+[Desktop](docs/web/desktop.png) · [Celular](docs/web/celular.png) · [Tema escuro](docs/web/escuro.png) · [Resposta simulada](docs/web/resposta.png)
+
+O app independente em `apps/web` usa Next.js App Router, TypeScript, React e Tailwind CSS. O navegador fala apenas com o Next.js. O servidor valida a sessão e usa um Bearer próprio para consultar a Mastra Cloud. O catálogo usa `GET /internal/rag/documents` e exibe apenas títulos publicados e links HTTPS oficiais disponíveis. Cada envio faz um único `POST /api/agents/rag/stream` com a pergunta atual. O servidor descarta metadados internos e encaminha o texto incremental. O Mastra Studio continua responsável pela administração e ingestão.
+
+### Executar localmente
+
+Use Node.js 22.13+ e npm. A aplicação tem lockfile próprio. A partir da raiz, em uma instalação nova, execute
+
+```sh
+cd apps/web
+npm ci
+cp -n .env.example .env.local
+```
+
+Preencha `apps/web/.env.local` em um editor privado.
+
+| Variável | Valor |
+| --- | --- |
+| `WEB_ACCESS_KEY` | Chave exclusiva do proprietário. Gere 32 bytes aleatórios em hexadecimal em um gerenciador de senhas. O mínimo aceito é 32 caracteres. |
+| `MASTRA_ORIGIN` | Origem HTTPS do runtime existente da Mastra Cloud, sem caminho, parâmetros ou credenciais. |
+| `RAG_SERVER_API_TOKEN` | Token de servidor já configurado no runtime, distinto da chave de acesso. |
+
+Execute `npm run dev`, abra [127.0.0.1:3000](http://127.0.0.1:3000) e entre com a chave do proprietário. Os scripts locais escutam em loopback. A sessão usa um cookie assinado HttpOnly, SameSite Strict, Secure em produção, válido por até oito horas. Use HTTPS fora de loopback. Sair remove o cookie local. Para invalidar todas as sessões, troque a chave e reinicie o servidor. Mantenha o app privado. Não configure chaves da OpenAI, DSNs do Supabase ou segredos públicos no frontend.
+
+**Enviar uma pergunta ao runtime real pode gerar cobrança.** Clicar em uma sugestão apenas preenche o campo. Enter envia e Shift+Enter insere uma linha. Não há repetição automática. Cancelar interrompe a leitura e o provedor pode continuar processando. O agente atual pode emitir todo o texto em um único evento após a seleção. O histórico só existe na página até iniciar nova conversa, recarregar ou sair. Apenas o tema fica salvo localmente.
+
+### Validação sem credenciais
+
+Em `apps/web`, após `npm ci`, execute
+
+```sh
+npm run typecheck
+npm run build
+npx playwright install --with-deps --only-shell chromium
+npm test
+```
+
+Os testes iniciam o build de produção e um servidor simulado em 127.0.0.1 nas portas 3214 e 3215, com credenciais temporárias. Use `CAPTURE=1 npm test` em Bash para atualizar as capturas simuladas. Na raiz, o backend mantém seus próprios comandos `npm ci`, `npm test`, `npm run typecheck` e `npm run build`.
+
+### Limites da pesquisa
+
+O app preserva a estratégia GraphRAG e K=18 do servidor. A [avaliação hospedada Q.3](eval/retrieval/step-q-hosted-report.md) registrou Recall@18 de 88,89%, 6/13 pontos sustentados e 2/6 respostas pertinentes completas. Nenhuma das três respostas multidocumentais foi completa. A seleção limita a resposta a oito passagens e pode omitir dispositivos relevantes mesmo quando recuperados. Houve tanto parcialidade sem aviso quanto um aviso indevido. A interface mantém os avisos de parcialidade e insuficiência recebidos. Confira os dispositivos nas fontes oficiais. A pesquisa documental exige revisão humana e não substitui análise jurídica profissional.
+
 ## Status
 
 O ciclo de desenvolvimento do RAG vetorial foi concluído no Step L. A avaliação final recuperou 16 de 16 artigos esperados e teve 10 de 11 respostas pertinentes completas. O Product Manager aceitou a limitação residual de `multi-03`, que omitiu a evidência sobre os contatos exigidos pelo art. 9º, inciso VII, da Resolução 15/2024, sem aviso de parcialidade. A configuração de produção usa K=18, S512, `text-embedding-3-small`, `gpt-4.1-mini` e até oito passagens por resposta. [Relatório do Step L](eval/retrieval/step-l-report.md)
