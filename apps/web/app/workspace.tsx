@@ -1,25 +1,34 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
-  FileText,
+  Building2,
+  ChevronDown,
+  CircleHelp,
+  Eye,
+  EyeOff,
+  FileCheck2,
+  Fingerprint,
+  KeyRound,
   LockKeyhole,
   LogOut,
+  Menu,
   Moon,
   PanelLeft,
   Plus,
+  RefreshCw,
   Scale,
-  ShieldCheck,
+  ShieldAlert,
   Square,
   Sun,
   UserRoundCheck,
   X,
   LoaderCircle,
-  CornerDownLeft,
 } from "lucide-react";
-import { Book } from "./book";
+import { Brand, Brasilia } from "./identity";
 import { Answer } from "./answer";
 
 function post(path: string, data: object, signal?: AbortSignal) {
@@ -31,51 +40,79 @@ function post(path: string, data: object, signal?: AbortSignal) {
     redirect: "error",
   });
 }
-function Brand() {
-  return (
-    <div className="brand">
-      <BookOpen size={29} strokeWidth={2} />
-      Rag-Mastra
-    </div>
-  );
-}
+
 export function Login() {
   const [error, setError] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [pending, setPending] = useState(false);
   return (
-    <main className="grid min-h-dvh place-items-center p-6">
-      <form
-        className="login space-y-5"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const password = new FormData(e.currentTarget).get("password");
-          try {
-            if ((await post("session", { password })).ok) location.reload();
-            else setError("Verifique sua chave de acesso.");
-          } catch {
-            setError("Serviço indisponível.");
-          }
-        }}
-      >
-        <Brand />
-        <h1>Acesso privado</h1>
-        <label className="block">
-          Chave de acesso
-          <input
-            required
-            name="password"
-            type="password"
-            autoComplete="current-password"
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button className="primary">
-          Entrar <ArrowUpRight size={18} />
-        </button>
-      </form>
+    <main>
+      <section className="hero hero--collage login" data-enter="">
+        <div className="wrap">
+          <Brand />
+          <Brasilia />
+          <h1 data-enter-whole="">Acesso privado</h1>
+          <p className="hero__lead">Consulte a LGPD e as resoluções da ANPD.</p>
+          <form
+            method="post"
+            action="/api/session"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (pending) return;
+              setError("");
+              setPending(true);
+              const password = new FormData(e.currentTarget).get("password");
+              try {
+                const res = await post("session", { password });
+                if (res.ok) {
+                  location.reload();
+                  return;
+                }
+                setError(
+                  res.status === 401
+                    ? "Verifique sua chave de acesso."
+                    : "Serviço indisponível. Tente mais tarde.",
+                );
+              } catch {
+                setError("Serviço indisponível. Tente mais tarde.");
+              }
+              setPending(false);
+            }}
+          >
+            <label htmlFor="key">Chave de acesso</label>
+            <div className="key-field">
+              <KeyRound size={18} />
+              <input
+                id="key"
+                name="password"
+                type={visible ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                aria-invalid={!!error}
+                aria-describedby="access-error"
+              />
+              <button
+                type="button"
+                className="icon"
+                onClick={() => setVisible(!visible)}
+                aria-label={visible ? "Ocultar chave" : "Mostrar chave"}
+              >
+                {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+            <div role="alert" id="access-error">
+              {error}
+            </div>
+            <button className="btn btn--primary" disabled={pending}>
+              {pending ? "Entrando…" : "Entrar"} <ArrowRight size={18} />
+            </button>
+          </form>
+          <small>Conhecimento com fundamento.</small>
+        </div>
+      </section>
     </main>
   );
 }
-
 type Doc = { title: string; url?: string };
 function useCatalog() {
   const [docs, setDocs] = useState<Doc[] | null>();
@@ -96,10 +133,12 @@ function useCatalog() {
 }
 function Catalog({ docs }: { docs: Doc[] | null | undefined }) {
   return (
-    <section className="catalog">
-      <h2>Documentos {docs && <span>{docs.length}</span>}</h2>
+    <div className="catalog">
+      <div className="catalog-title">
+        Documentos {docs && <span>{docs.length}</span>}
+      </div>
       {!docs?.length ? (
-        <p>
+        <p role="status">
           {docs === null
             ? "Catálogo indisponível."
             : docs
@@ -111,70 +150,88 @@ function Catalog({ docs }: { docs: Doc[] | null | undefined }) {
           const [name, ...detail] = title.split(" — ");
           const content = (
             <>
-              <FileText size={18} />
-              <div>
-                <strong>{name}</strong>
-                <p>{detail.join(" — ")}</p>
-              </div>
+              <span aria-hidden="true" className="volume" />
+              <span>
+                <strong>{name.replace("nº ", "nº\u00a0")}</strong>
+                {detail.length > 0 && (
+                  <span className="subtitle">{detail.join(" — ")}</span>
+                )}
+              </span>
               {url && <ArrowUpRight size={16} />}
             </>
           );
           return url ? (
-            <a key={i} href={url} target="_blank" rel="noreferrer">
+            <a
+              className="document"
+              key={i}
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
               {content}
             </a>
           ) : (
-            <div key={i}>{content}</div>
+            <div className="document" key={i}>
+              {content}
+            </div>
           );
         })
       )}
-    </section>
+    </div>
   );
 }
 
 const suggestions = [
-  [Scale, "LGPD", "Quais são os direitos do titular de dados pessoais?"],
   [
-    ShieldCheck,
-    "Resolução 15",
-    "Quando um incidente de segurança deve ser comunicado à ANPD?",
+    [Fingerprint, "Quais são os meus direitos sobre meus dados pessoais?"],
+    [ShieldAlert, "Quando devo comunicar um incidente à ANPD?"],
+    [UserRoundCheck, "Minha empresa precisa ter um encarregado de dados?"],
   ],
   [
-    UserRoundCheck,
-    "Resolução 18",
-    "Quais são as atribuições do encarregado de dados?",
+    [
+      Building2,
+      "O que minha empresa deve fazer em caso de vazamento de dados?",
+    ],
+    [Scale, "Em quais situações a LGPD se aplica?"],
+    [FileCheck2, "Como posso pedir a correção dos meus dados?"],
   ],
 ] as const;
-function Welcome({ choose }: { choose: (q: string) => void }) {
+
+function Suggestions({ choose }: { choose: (q: string) => void }) {
+  const [group, setGroup] = useState(0);
   return (
-    <section className="welcome">
-      <Book />
-      <h1>O que você quer pesquisar?</h1>
-      <p>
-        Consulte a LGPD e as resoluções da ANPD com citações das fontes
-        oficiais.
-      </p>
-      <div className="suggestions">
-        {suggestions.map(([Icon, label, q]) => (
-          <button key={label} onClick={() => choose(q)}>
-            <span>
-              <Icon size={19} />
-              {label}
-              <ArrowUpRight className="ml-auto" size={16} />
-            </span>
-            {q}
+    <div className="examples" role="group" aria-labelledby="suggestions-label">
+      <div className="example-title">
+        <span id="suggestions-label">Sugestões de perguntas</span>
+        <button
+          className="icon"
+          title="Trocar sugestões"
+          aria-label="Trocar sugestões"
+          onClick={() => setGroup((group + 1) % suggestions.length)}
+        >
+          <RefreshCw size={16} />
+        </button>
+      </div>
+      <div className="suggestions" aria-live="polite">
+        {suggestions[group].map(([Icon, q]) => (
+          <button key={q} onClick={() => choose(q)}>
+            <Icon size={19} />
+            <span>{q}</span>
+            <ArrowUpRight size={17} />
           </button>
         ))}
       </div>
-    </section>
+    </div>
   );
 }
+
+type Overlay = "menu" | "help" | "sources";
 type Turn = { question: string; text: string; error?: string };
 export function Workspace() {
   const docs = useCatalog();
   const [dark, setDark] = useState(false);
   const [hidden, setHidden] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [logoutError, setLogoutError] = useState(false);
@@ -187,9 +244,9 @@ export function Workspace() {
     setDark(localStorage.theme === "dark");
   }, []);
   useEffect(() => {
-    if (open) drawer.current?.showModal();
+    if (overlay) drawer.current?.showModal();
     else drawer.current?.close();
-  }, [open]);
+  }, [overlay]);
   useEffect(() => {
     history.current?.lastElementChild?.scrollIntoView({ block: "start" });
   }, [turns.length]);
@@ -199,11 +256,11 @@ export function Workspace() {
     setBusy(false);
     setQuestion("");
     setTurns([]);
-    setOpen(false);
+    drawer.current?.close();
     field.current?.focus();
   }
   async function send() {
-    const q = question.trim();
+    const q = field.current?.value.trim() ?? "";
     if (!q || active.current) return;
     const controller = new AbortController();
     active.current = controller;
@@ -252,167 +309,309 @@ export function Workspace() {
       }
     }
   }
+  async function logout() {
+    try {
+      if ((await post("session", { password: null })).ok) {
+        location.reload();
+        return;
+      }
+    } catch {}
+    setLogoutError(true);
+  }
+
   const sidebar = (
     <>
-      <div className="flex items-center justify-between">
+      <div className="side-head">
         <Brand />
-        {open && (
+        {overlay === "menu" ? (
           <button
-            className="mobile"
+            className="icon"
             aria-label="Fechar menu"
-            onClick={() => setOpen(false)}
+            onClick={() => drawer.current?.close()}
           >
-            <X />
+            <X size={21} />
+          </button>
+        ) : (
+          <button
+            className="icon"
+            title="Recolher painel"
+            aria-label="Recolher painel"
+            aria-expanded="true"
+            onClick={() => setHidden(true)}
+          >
+            <PanelLeft size={19} />
           </button>
         )}
       </div>
-      <button className="primary" onClick={reset}>
-        <Plus size={19} />
+      <button className="btn new" onClick={reset}>
+        <Plus size={20} />
         Nova conversa
       </button>
-      <Catalog docs={docs} />
-      <button
-        className="logout"
-        onClick={async () => {
-          try {
-            if ((await post("session", { password: null })).ok) {
-              location.reload();
-              return;
-            }
-          } catch {}
-          setLogoutError(true);
-        }}
-      >
-        <LogOut size={17} />
-        Sair
-      </button>
-      {logoutError && <p role="alert">Falha ao sair. Tente novamente.</p>}
+      <div className="library">
+        <Catalog docs={docs} />
+      </div>
+      <div className="side-foot">
+        <button onClick={() => setOverlay("help")}>
+          <CircleHelp size={18} />
+          Como funciona
+        </button>
+        <button onClick={logout}>
+          <LogOut size={18} />
+          Sair
+        </button>
+        {logoutError && <p role="alert">Falha ao sair. Tente novamente.</p>}
+      </div>
     </>
   );
+  const chatting = turns.length > 0;
   return (
-    <div className={"shell " + (dark ? "dark" : "")}>
-      {!hidden && !open && <aside>{sidebar}</aside>}
-      <dialog
-        aria-label="Documentos e opções"
-        ref={drawer}
-        onClose={() => setOpen(false)}
+    <main className={dark ? "shell dark" : "shell"}>
+      <section
+        className="hero hero--collage"
+        data-enter=""
+        aria-label="Pesquisa documental"
       >
-        {open && <div className="drawer">{sidebar}</div>}
-      </dialog>
-      <main className="workspace">
-        <header>
-          <button
-            aria-label="Alternar menu"
-            onClick={() =>
-              matchMedia("(max-width: 850px)").matches
-                ? setOpen(true)
-                : setHidden(!hidden)
-            }
-          >
-            <PanelLeft size={20} />
-          </button>
-          <strong>Pesquisa documental</strong>
-          <span className="ml-auto">
-            <LockKeyhole size={14} />
-            Acesso privado
-          </span>
-          <button
-            aria-label={dark ? "Tema claro" : "Tema escuro"}
-            onClick={() => {
-              localStorage.theme = dark ? "light" : "dark";
-              setDark(!dark);
-            }}
-          >
-            {dark ? <Sun size={20} /> : <Moon size={20} />}
-          </button>
-        </header>
-        <div className={"content " + (turns.length ? "chat" : "")}>
-          {!turns.length ? (
-            <Welcome
-              choose={(q) => {
-                setQuestion(q);
-                field.current?.focus();
-              }}
-            />
-          ) : (
-            <div className="history" ref={history}>
-              {turns.map(({ question, text, error }, i) => {
-                const loading = busy && i === turns.length - 1;
-                return (
-                  <article key={i}>
-                    <p className="bubble">{question}</p>
-                    <Brand />
-                    {text && <Answer text={text} />}
-                    {loading && (
-                      <p role="status" className="flex gap-2 items-center">
-                        <LoaderCircle className="animate-spin" size={17} />
-                        Consultando documentos…
-                      </p>
-                    )}
-                    {error && <p role="alert">{error}</p>}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-          <div className="bottom">
-            <form
-              className="composer"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void send();
-              }}
-            >
-              <textarea
-                ref={field}
-                aria-label="Pergunta"
-                rows={2}
-                maxLength={1000}
-                placeholder="Faça uma pergunta sobre proteção de dados…"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-              />
-              <div className="flex items-center gap-2">
-                <span className="hint">
-                  <CornerDownLeft size={14} /> Enter para enviar
-                </span>
-                {busy ? (
+        <div className="wrap">
+          <div className="hero-text frame app-frame">
+            <a className="skip-link" href="#question">
+              Ir para a pergunta
+            </a>
+            {!hidden && overlay !== "menu" && <aside>{sidebar}</aside>}
+            <div className="workspace">
+              <header>
+                <button
+                  className="icon mobile"
+                  aria-label="Alternar menu"
+                  aria-expanded={overlay === "menu"}
+                  onClick={() => setOverlay("menu")}
+                >
+                  <Menu size={22} />
+                </button>
+                {hidden && (
                   <button
-                    key="stop"
-                    type="button"
-                    aria-label="Cancelar leitura"
-                    onClick={() => active.current?.abort()}
+                    className="icon desktop"
+                    aria-label="Abrir painel"
+                    aria-expanded="false"
+                    title="Abrir painel"
+                    onClick={() => setHidden(false)}
                   >
-                    <Square size={15} fill="currentColor" />
-                  </button>
-                ) : (
-                  <button
-                    key="send"
-                    disabled={!question.trim()}
-                    aria-label="Enviar pergunta"
-                  >
-                    <ArrowUp size={22} />
+                    <PanelLeft size={20} />
                   </button>
                 )}
+                <div className={hidden ? "" : "mobile"}>
+                  <Brand />
+                </div>
+                <span className="access">
+                  <LockKeyhole size={15} />
+                  Acesso privado
+                </span>
+                <button
+                  className="icon theme"
+                  aria-label={dark ? "Tema claro" : "Tema escuro"}
+                  title={dark ? "Tema claro" : "Tema escuro"}
+                  onClick={() => {
+                    localStorage.theme = dark ? "light" : "dark";
+                    setDark(!dark);
+                  }}
+                >
+                  {dark ? <Sun size={20} /> : <Moon size={20} />}
+                </button>
+              </header>
+              <div className={chatting ? "content chat" : "content"}>
+                <div className="research">
+                  <div className="welcome" hidden={chatting}>
+                    <Brasilia />
+                    <h1 data-enter-whole="">
+                      <label htmlFor="question">Pesquisa sobre a LGPD</label>
+                    </h1>
+                    <p className="hero__lead">
+                      Consulte a lei e as resoluções da ANPD. Confira os trechos
+                      citados.
+                    </p>
+                  </div>
+                  {chatting && (
+                    <div
+                      className="history"
+                      role="log"
+                      aria-label="Perguntas e respostas"
+                      ref={history}
+                    >
+                      <h1 className="sr-only">Conversa com o Lastro LGPD</h1>
+                      {turns.map(({ question, text, error }, i) => {
+                        const loading = busy && i === turns.length - 1;
+                        return (
+                          <article key={i} aria-busy={loading}>
+                            <p className="bubble">{question}</p>
+                            <Brand />
+                            {text && <Answer text={text} />}
+                            {loading && (
+                              <p role="status" className="progress">
+                                <LoaderCircle
+                                  className="motion-safe:animate-spin"
+                                  size={17}
+                                />
+                                Consultando documentos…
+                              </p>
+                            )}
+                            {error && <p role="alert">{error}</p>}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <form
+                    className="composer"
+                    method="post"
+                    action="/api/chat"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void send();
+                    }}
+                  >
+                    <textarea
+                      ref={field}
+                      id="question"
+                      name="question"
+                      aria-label="Pergunta"
+                      rows={2}
+                      maxLength={1000}
+                      required
+                      placeholder="Escreva sua pergunta aqui…"
+                      value={question}
+                      onChange={(e) => setQuestion(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === "Enter" &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault();
+                          void send();
+                        }
+                      }}
+                    />
+                    <div className="tools">
+                      <button
+                        className="sources"
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => setOverlay("sources")}
+                      >
+                        <BookOpen size={18} />
+                        {docs
+                          ? docs.length === 1
+                            ? "1 fonte"
+                            : docs.length + " fontes"
+                          : "Fontes"}
+                        <ChevronDown size={15} />
+                      </button>
+                      {question.length > 0 && (
+                        <span className="counter">{question.length}/1000</span>
+                      )}
+                      {busy ? (
+                        <button
+                          key="stop"
+                          className="btn btn--primary send stop"
+                          type="button"
+                          aria-label="Cancelar leitura"
+                          onClick={() => active.current?.abort()}
+                        >
+                          <Square size={15} fill="currentColor" />
+                        </button>
+                      ) : (
+                        <button
+                          key="send"
+                          className="btn btn--primary send"
+                          aria-label="Enviar pergunta"
+                          title="Enviar pergunta (Enter)"
+                        >
+                          Enviar <ArrowUp size={19} />
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                  {!chatting && (
+                    <Suggestions
+                      choose={(q) => {
+                        setQuestion(q);
+                        field.current?.focus();
+                      }}
+                    />
+                  )}
+                </div>
+                <p className="disclaimer">
+                  Cada pergunta é independente. A pesquisa não substitui a
+                  orientação jurídica.
+                </p>
               </div>
-            </form>
-            <p className="caption">
-              Cada pergunta é independente. A pesquisa não substitui a análise
-              jurídica profissional.
-            </p>
+            </div>
+            <dialog
+              ref={drawer}
+              aria-label={
+                overlay === "menu"
+                  ? "Documentos e opções"
+                  : overlay === "help"
+                    ? "Como funciona"
+                    : "Fontes da pesquisa"
+              }
+              className={overlay === "menu" ? "drawer" : "modal"}
+              onClose={() => setOverlay(null)}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) drawer.current?.close();
+              }}
+            >
+              {overlay === "menu" ? (
+                <div className="drawer-body">{sidebar}</div>
+              ) : (
+                <div className="details">
+                  <div className="side-head">
+                    <h2>
+                      {overlay === "sources"
+                        ? "Fontes da pesquisa"
+                        : "Como funciona"}
+                    </h2>
+                    <button
+                      className="icon"
+                      aria-label="Fechar"
+                      onClick={() => drawer.current?.close()}
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
+                  {overlay === "sources" ? (
+                    <>
+                      <p>
+                        Esta é a biblioteca do Lastro. Abra os links disponíveis
+                        para ler os textos originais.
+                      </p>
+                      <Catalog docs={docs} />
+                    </>
+                  ) : (
+                    <>
+                      <h3>Faça uma pergunta completa</h3>
+                      <p>
+                        Cada consulta usa apenas a pergunta enviada. Inclua o
+                        contexto necessário e evite informar dados pessoais.
+                      </p>
+                      <h3>Confira as referências</h3>
+                      <p>
+                        O Lastro procura trechos da LGPD e das resoluções da
+                        ANPD. Use os links das citações para conferir o texto
+                        oficial.
+                      </p>
+                      <h3>Observe os limites</h3>
+                      <p>
+                        A resposta pode ser parcial ou conter erros. Para
+                        avaliar um caso concreto, procure orientação jurídica.
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
+            </dialog>
           </div>
         </div>
-      </main>
-    </div>
+      </section>
+    </main>
   );
 }

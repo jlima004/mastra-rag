@@ -2,7 +2,7 @@
 
 Mastra TypeScript project for document-grounded RAG using [Supabase PostgreSQL / pgvector](https://supabase.com/docs/guides/ai) and [Mastra PgVector](https://mastra.ai/integrations/vectors/pg).
 
-## Interface privada de pesquisa · Step M
+## Lastro LGPD · Interface privada de pesquisa
 
 [Desktop](docs/web/desktop.png) · [Celular](docs/web/celular.png) · [Tema escuro](docs/web/escuro.png) · [Resposta simulada](docs/web/resposta.png)
 

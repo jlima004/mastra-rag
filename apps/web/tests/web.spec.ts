@@ -242,3 +242,56 @@ test("celular, navegação e consulta", async ({ page }) => {
   await ask(page, "fora");
   await expect(page.getByText(abstention)).toBeInViewport();
 });
+
+test("trocar sugestões, consultar fontes e abrir a ajuda preserva o rascunho", async ({
+  page,
+}) => {
+  await login(page);
+  const field = page.getByLabel("Pergunta", { exact: true });
+  const first = page.locator(".suggestions button").first();
+  const previous = await first.innerText();
+  await page.getByRole("button", { name: "Trocar sugestões" }).click();
+  await expect(first).not.toHaveText(previous);
+  await first.click();
+  await expect(field).toBeFocused();
+  const draft = await field.inputValue();
+  expect(draft).toBe(await first.innerText());
+
+  await page.getByRole("button", { name: "3 fontes" }).click();
+  await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Como funciona" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Cada consulta");
+  await page.getByRole("button", { name: "Fechar", exact: true }).click();
+  await expect(field).toHaveValue(draft);
+  await field.press("End");
+  await field.press("Shift+Enter");
+  await expect(field).toHaveValue(draft + "\n");
+  expect(calls).toHaveLength(0);
+  await field.fill("fora");
+  await page.getByRole("button", { name: "Enviar pergunta" }).click();
+  await expect(page.getByText(abstention)).toBeVisible();
+  expect(calls).toEqual([{ messages: "fora" }]);
+});
+
+test("navegação por teclado e menu em tela estreita", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await login(page);
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Ir para a pergunta" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Pergunta", { exact: true })).toBeFocused();
+  await page.getByRole("button", { name: "Alternar menu" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Como funciona" }).click();
+  await expect(dialog).toContainText("Cada consulta");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  expect(calls).toHaveLength(0);
+});

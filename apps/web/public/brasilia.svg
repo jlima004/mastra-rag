@@ -1,0 +1,76 @@
+<svg viewBox="0 0 540 164" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="hatch" width="3" height="3" patternUnits="userSpaceOnUse">
+      <path d="m-1 1 2-2M0 3l3-3m-1 4 2-2" stroke="#2339db" stroke-width=".85"/>
+    </pattern>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M1 1h.1M3 3h.1" stroke="#3250f4" stroke-width="1.4" stroke-linecap="round"/>
+    </pattern>
+    <pattern id="glass" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="4" fill="#243adc"/>
+      <path d="M0 0h4M1 0v4" stroke="white" stroke-width=".65"/>
+    </pattern>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#a1bfff"/><stop offset="1" stop-color="#e6edff" stop-opacity=".3"/>
+    </linearGradient>
+    <g id="tower" stroke="#192dbe" stroke-width="1">
+      <path d="M0 95V2l16-2 6 2v93" fill="#fff"/>
+      <path d="M0 3 15 1v94H0z" fill="url(#glass)"/>
+      <path d="M18 2v92" stroke-width=".6"/>
+    </g>
+    <g id="palm" fill="#253ace">
+      <path d="M-1.6 0Q1-25 0-54 3-25 1.6 0Z"/>
+      <path transform="translate(0 -50)" d="M0 0Q-17-16-28 0q9-6 12-4l4-2-1 2zM1 0q-8-19-22-12l7 1 1 2h4l-2 1zM0 0q0-15 12-18L7-12v2l-2 1zM0 0q8-18 23-9l-6-1-3 2-1-1zM0 0Q15-11 25 4L13-1l-1-2-1 2zM0 0q20-2 17 16l-6-9-2-1V4zM0 0q-17-7-21 14l8-10 2 1 1-3zM0 0q-11 0-8 15l5-10zM0 0Q-12-10-6-19l2 8zM0 0q11 0 6 12z"/>
+    </g>
+    <path id="grove" d="M0 0q-4-6 4-6 0-6 6-5 1-4 6-1 0-9 6-7 4-6 9-2 7-2 6 7 8-4 11 5 2-4 9-3 4-8 11-3 5-1 7 5 6-2 5 4 6-2 6 6Z"/>
+  </defs>
+  <!-- Sky and fine engraved clouds -->
+  <circle cx="317" cy="74" r="69" fill="url(#sky)" opacity=".72"/>
+  <circle cx="317" cy="74" r="69" fill="url(#dots)" opacity=".45"/>
+  <g stroke="#627bfa" stroke-width=".8" stroke-linecap="round">
+    <path d="M67 67h46m-12-3h43m-23 3h35m-17-6h32m-52 9h15M333 51h68m-37-4h20m-35 8h37m8 0h30M138 35h60m-32-4h53m-45-4h15M48 93h45m346-12h39m-22 4h35"/>
+    <path d="M31 104h85m291-12h35M90 78h32m52-2h15m145-10h43M208 48h15m-65-9h20" opacity=".65"/>
+  </g>
+  <path d="M168 55q6-1 9 3 1-6 8-7m3-6q4 0 6 3 1-4 6-5m-2 18q4-1 6 2 1-4 5-5M404 34q4 0 7 3 1-5 6-6" stroke="#2234bf" stroke-width="1.4"/>
+  <!-- Tree line -->
+  <g fill="url(#dots)">
+    <use href="#grove" transform="translate(14 128) scale(1.26 1)"/>
+    <use href="#grove" transform="translate(63 127) scale(1.3 1.25)"/>
+    <use href="#grove" transform="translate(380 127) scale(1.25 1.4)"/>
+    <use href="#grove" transform="translate(441 127) scale(.94 .8)"/>
+  </g>
+  <g fill="url(#hatch)">
+    <use href="#grove" transform="translate(41 128) scale(1.32 .72)"/>
+    <use href="#grove" transform="translate(410 127) scale(.94 .8)"/>
+    <use href="#grove" transform="translate(358 126) scale(.94 .75)"/>
+  </g>
+  <use href="#palm" transform="translate(83 129) rotate(-5) scale(.82)"/>
+  <use href="#palm" transform="translate(96 128) rotate(8) scale(.58)"/>
+  <use href="#palm" transform="translate(427 126) rotate(-3) scale(.57)"/>
+  <use href="#palm" transform="translate(445 128) rotate(7) scale(.95)"/>
+  <use href="#palm" transform="translate(463 129) rotate(11) scale(.64)"/>
+  <!-- The two chambers and the towers -->
+  <path d="M252 63h28v4h-28zm0 17h28v4h-28z" fill="#2135cd"/>
+  <use href="#tower" x="237" y="14"/>
+  <use href="#tower" x="271" y="14"/>
+  <path d="M101 104h318l-14 5H115z" fill="#192dbe"/>
+  <path d="M115 109h290v17H115z" fill="url(#glass)"/>
+  <path d="M119 111h283m-283 10h283" stroke="#fff" stroke-width="1.4"/>
+  <path d="M103 126h317v4H103z" fill="#1f31bc"/>
+  <path d="m261 104-41 26h-19l56-26Z" fill="white" stroke="#1c2fc8"/>
+  <path d="m261 104-36 26h-6Z" fill="#1c2fc8"/>
+  <g stroke="#1d31ce" stroke-width="1.3">
+    <path d="M135 103c5-31 77-31 82 0Z" fill="white"/>
+    <path d="M135 103c5-31 77-31 82 0Z" fill="url(#hatch)"/>
+    <path d="M137 102q10-24 46-21-30 4-33 21" fill="#1d31ce"/>
+    <path d="M302 77h99c-11 35-84 35-99 0Z" fill="white"/>
+    <path d="M303 78q31 33 97 0c-10 34-84 34-97 0Z" fill="url(#hatch)"/>
+    <path d="M304 78q18 21 55 25-39 1-55-25Z" fill="#1d31ce"/>
+  </g>
+  <path d="M127 103h97m74-26h107M96 131h339M27 129h77m316 0h92" stroke="#1d31ce" stroke-width="1.7"/>
+  <!-- Reflections -->
+  <g stroke="#3951e0" stroke-linecap="round">
+    <path d="M8 133h86m14 2h339m14-2h68m-485 5h69m221 2h61m-51 4h26M155 139h40m-28 4h23m44-4h25m14 0h27m-62 5h16m16 0h29m-53 5h33m-27 5h12M425 139h61"/>
+    <path opacity=".45" d="M68 142h14m17-3h39m-30 6h115m-27 4h21m64 0h55m-63 4h37m80-9h83m-59 4h23M244 158h35M310 139h15m-115 0h11"/>
+  </g>
+</svg>
