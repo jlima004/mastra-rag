@@ -50,7 +50,8 @@ function createRagModel(
   report?: ReportEvidence,
 ) {
   const answer = async ({ prompt, abortSignal }: ModelCall, diagnostic: EvidenceDiagnostic) => {
-    const signal = abortSignal ?? new AbortController().signal;
+    const deadline = AbortSignal.timeout(120_000);
+    const signal = abortSignal ? AbortSignal.any([abortSignal, deadline]) : deadline;
     const lastUser = prompt.filter(message => message.role === 'user').at(-1);
     const question = lastUser?.content.length === 1 && lastUser.content[0].type === 'text'
       ? lastUser.content[0].text : undefined;

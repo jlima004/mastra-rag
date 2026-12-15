@@ -404,7 +404,7 @@ test('does not retry when the provider is unavailable', async t => {
   const diagnostics: unknown[] = [];
   const agent = createRagAgent(async () => ({ spaceId, status: 'ok', results: [hit(3, 1)] }),
     () => loadGeneration({
-      RAG_GENERATION_ENABLED: 'true', OPENROUTER_API_KEY: 'synthetic',
+      RAG_GENERATION_ENABLED: 'true', OPENROUTER_API_KEY: 'synthetic', RAG_GENERATION_FREE_FALLBACK_ENABLED: 'false',
     }), diagnostic => diagnostics.push(diagnostic));
   const response = await agent.generate('Qual é o artigo?', { modelSettings: { maxRetries: 9 } });
   assert.match(response.text, /temporariamente indisponível/);
@@ -419,6 +419,10 @@ const openaiUrl = 'https://api.openai.com/v1/chat/completions';
 const enabled = {
   RAG_GENERATION_ENABLED: 'true', OPENROUTER_API_KEY: 'router-private',
   RAG_GENERATION_FALLBACK_ENABLED: 'true', OPENAI_API_KEY: 'openai-private',
+};
+const freeProvider = {
+  allow_fallbacks: false, require_parameters: true,
+  max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
 };
 const point = { ponto: 'private-label', passagens: [1], lacuna: false };
 const tool = (output: unknown) => ({
@@ -460,7 +464,7 @@ test('OpenRouter uses one declarative tool and only renders validated evidence, 
     const body = await new Response(request.body).json();
     assert.equal(body.model, model ?? 'nvidia/nemotron-3-ultra-550b-a55b:free');
     assert.equal(body.max_tokens, MAX_COMPLETION_TOKENS);
-    assert.equal(body.provider.allow_fallbacks, false);
+    assert.deepEqual(body.provider, freeProvider);
     assert.equal(body.response_format, undefined);
     assert.equal(body.tools.length, 1);
     assert.equal(body.tools[0].function.name, 'rag_evidence');
@@ -504,7 +508,7 @@ test('technical failures permit exactly one OpenAI Structured Outputs fallback w
       const agent = createRagAgent(async () => {
         retrievals++;
         return { spaceId, status: 'ok', results: [hit(3, 1)] };
-      }, () => loadGeneration(enabled), result => diagnostics.push(result));
+      }, () => loadGeneration({ ...enabled, RAG_GENERATION_FREE_FALLBACK_ENABLED: 'false' }), result => diagnostics.push(result));
       const { text } = await agent.generate('private-question', { modelSettings: { maxRetries: 8 } });
       assert.ok(text.includes(source) && text.includes('ato escrito'));
       assert.equal(retrievals, 1);
@@ -549,9 +553,9 @@ test('provider timeout leaves a fresh signal for fallback', async t => {
   const timeout = new AbortController();
   t.mock.method(AbortSignal, 'timeout', () => timeout.signal.aborted ? new AbortController().signal : timeout.signal);
   const fetch = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
-    if (url === routerUrl) timeout.abort();
+    if (!timeout.signal.aborted) timeout.abort();
     request.signal!.throwIfAborted();
-    return fallbackResult();
+    return toolResult([tool({ pontos: [] })]);
   });
   const reasons: unknown[] = [];
   await loadGeneration(enabled)!({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
@@ -569,19 +573,99 @@ test('only explicit true permits fallback and failure of both providers is sanit
     const { text } = await agent.generate('synthetic');
     assert.match(text, /temporariamente indisponível/);
     assert.doesNotMatch(text, /private/);
-    assert.equal(fetch.mock.callCount() - before, flag === 'true' ? 2 : 1);
+    assert.equal(fetch.mock.callCount() - before, flag === 'true' ? 3 : 2);
   }
 });
 
-test('missing credentials or malformed primary model go straight to authorized fallback', async t => {
+test('missing router credentials go straight to authorized fallback', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url: string) => fallbackResult());
   const reasons: unknown[] = [];
-  for (const config of [{ OPENROUTER_API_KEY: '' }, { RAG_GENERATION_MODEL: 'bad model' }]) {
-    const generate = loadGeneration({ ...enabled, ...config })!;
-    await generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
-      attempt => { if (attempt.fallback) reasons.push(attempt.fallbackReason); });
-  }
-  assert.deepEqual(reasons, ['configuration', 'configuration']);
-  assert.deepEqual(fetch.mock.calls.map(item => item.arguments[0]), [openaiUrl, openaiUrl]);
+  const generate = loadGeneration({ ...enabled, OPENROUTER_API_KEY: '' })!;
+  await generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
+    attempt => { if (attempt.fallback) reasons.push(attempt.fallbackReason); });
+  assert.deepEqual(reasons, ['configuration']);
+  assert.deepEqual(fetch.mock.calls.map(item => item.arguments[0]), [openaiUrl]);
   assert.equal(loadGeneration({ ...enabled, RAG_GENERATION_ENABLED: 'false' }), undefined);
+});
+
+test('unavailable free variant routes once to the free router and reports the resolved model', async t => {
+  let calls = 0;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _request: RequestInit) => {
+    if (++calls === 1) return new Response(null, { status: 404 });
+    return Response.json({
+      model: 'another/resolved:free',
+      choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [tool({ pontos: [point] })] } }],
+    });
+  });
+  const attempts: unknown[] = [];
+  const generate = loadGeneration({ ...enabled, RAG_GENERATION_MODEL: 'vendor/missing:free' })!;
+  const result = await generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
+    attempt => attempts.push(attempt));
+  assert.deepEqual(result.output, { pontos: [point] });
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), [routerUrl, routerUrl]);
+  const bodies = await Promise.all(fetch.mock.calls.map(c => new Response(c.arguments[1]?.body).json()));
+  assert.deepEqual(bodies.map(b => b.model), ['vendor/missing:free', 'openrouter/free']);
+  assert.deepEqual(bodies[0].messages, bodies[1].messages);
+  for (const body of bodies) assert.deepEqual(body.provider, freeProvider);
+  assert.deepEqual(attempts, [
+    { provider: 'openrouter', model: 'vendor/missing:free', fallback: false, failure: 'model_unavailable' },
+    { provider: 'openrouter', model: 'another/resolved:free', requestedModel: 'openrouter/free',
+      fallback: true, fallbackReason: 'model_unavailable', usage: undefined },
+  ]);
+});
+
+test('invalid primary then rate-limited custom free model permit one authorized paid call', async t => {
+  const models: string[] = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
+    const body = await new Response(request.body).json();
+    models.push(body.model);
+    if (models.length === 1) return toolResult([tool({ pontos: 'invalid' })]);
+    if (models.length === 2) return new Response(null, { status: 429 });
+    return fallbackResult();
+  });
+  const reasons: unknown[] = [];
+  const generate = loadGeneration({ ...enabled, RAG_GENERATION_FREE_FALLBACK_MODEL: 'vendor/other:free' })!;
+  const result = await generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
+    attempt => reasons.push(attempt.fallbackReason));
+  assert.deepEqual(result.output, { pontos: [point] });
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), [routerUrl, routerUrl, openaiUrl]);
+  assert.deepEqual(models, ['nvidia/nemotron-3-ultra-550b-a55b:free', 'vendor/other:free', 'gpt-4.1-mini']);
+  assert.deepEqual(reasons, [undefined, 'invalid_response', 'rate_limit']);
+});
+
+test('paid or malformed OpenRouter IDs block generation before dispatch', () => {
+  for (const model of ['openai/gpt-4.1-mini', 'vendor/model', 'vendor/model:free:paid', 'vendor/model:paid:free', 'bad model']) {
+    assert.equal(loadGeneration({ ...enabled, RAG_GENERATION_MODEL: model }), undefined);
+    assert.equal(loadGeneration({ ...enabled, RAG_GENERATION_FREE_FALLBACK_MODEL: model }), undefined);
+  }
+});
+
+test('free router primary and repeated free IDs each get a single attempt', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  for (const model of ['openrouter/free', 'vendor/model:free']) {
+    const generate = loadGeneration({
+      ...enabled, RAG_GENERATION_MODEL: model, RAG_GENERATION_FALLBACK_ENABLED: 'false',
+      RAG_GENERATION_FREE_FALLBACK_MODEL: model,
+    })!;
+    await assert.rejects(generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal));
+  }
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('cancellation or shared deadline during free fallback prevents paid dispatch', async t => {
+  for (const name of ['AbortError', 'TimeoutError']) {
+    await t.test(name, async t => {
+      const controller = new AbortController();
+      let calls = 0;
+      t.mock.method(globalThis, 'fetch', async () => {
+        if (++calls === 2) controller.abort(new DOMException('', name));
+        return new Response(null, { status: 503 });
+      });
+      const failures: unknown[] = [];
+      await assert.rejects(loadGeneration(enabled)!({ pergunta: 'synthetic', trechos: [] }, controller.signal,
+        attempt => failures.push(attempt.failure)), { name });
+      assert.deepEqual(failures, ['model_unavailable', name === 'AbortError' ? 'cancelled' : 'timeout']);
+      assert.equal(calls, 2);
+    });
+  }
 });

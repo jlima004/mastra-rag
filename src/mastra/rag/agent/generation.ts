@@ -22,6 +22,7 @@ type Failure = 'configuration' | 'authentication' | 'rate_limit' | 'model_unavai
 export type GenerationAttempt = {
   provider: 'openrouter' | 'openai';
   model: string;
+  requestedModel?: string;
   fallback: boolean;
   fallbackReason?: Failure;
   failure?: Failure;
@@ -32,6 +33,7 @@ export type GenerateEvidence = (
 ) => Promise<{ output: unknown; usage?: GenerationUsage }>;
 
 const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+const FREE_ROUTER = 'openrouter/free';
 const FALLBACK_MODEL = 'gpt-4.1-mini';
 const FUNCTION_NAME = 'rag_evidence';
 const evidence = z.strictObject({
@@ -72,6 +74,10 @@ function validRouterModel(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 160 && /^[\w.-]+\/[\w.:-]+$/.test(value);
 }
 
+function freeRouterModel(model: string) {
+  return model === FREE_ROUTER || (model.length <= 160 && /^[\w.-]+\/[\w.-]+:free$/.test(model));
+}
+
 async function requestEvidence(
   input: EvidenceInput, signal: AbortSignal, attempt: GenerationAttempt, key: string,
 ) {
@@ -87,7 +93,10 @@ async function requestEvidence(
         { role: 'user', content: JSON.stringify(input) },
       ],
       ...(router ? {
-        provider: { allow_fallbacks: false },
+        provider: {
+          allow_fallbacks: false, require_parameters: true,
+          max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
+        },
         max_tokens: MAX_COMPLETION_TOKENS,
         tools: [{ type: 'function', function: { name: FUNCTION_NAME, parameters: EVIDENCE_SCHEMA } }],
         tool_choice: { type: 'function', function: { name: FUNCTION_NAME } },
@@ -100,6 +109,7 @@ async function requestEvidence(
         },
       }),
     }, dispatch);
+    dispatch.throwIfAborted();
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       attempt.failure = httpFailure(response.status);
@@ -110,6 +120,7 @@ async function requestEvidence(
     attempt.usage = reportedUsage(body?.usage);
     const model = body?.model;
     if (router ? validRouterModel(model) : typeof model === 'string' && /^gpt-4\.1-mini(-\d{4}-\d{2}-\d{2})?$/.test(model)) {
+      if (model !== attempt.model) attempt.requestedModel = attempt.model;
       attempt.model = model;
     }
     const choice = Array.isArray(body?.choices) && body.choices.length === 1 ? body.choices[0] : undefined;
@@ -138,7 +149,8 @@ async function requestEvidence(
     }
     attempt.failure = 'invalid_response';
   } catch (error) {
-    attempt.failure = signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout'
+    attempt.failure = signal.aborted && signal.reason?.name !== 'TimeoutError' ? 'cancelled'
+      : dispatch.aborted ? 'timeout'
       : error instanceof SyntaxError ? 'invalid_response' : 'network';
   }
 }
@@ -146,32 +158,35 @@ async function requestEvidence(
 export function loadGeneration(environment = process.env): GenerateEvidence | undefined {
   if (environment.RAG_GENERATION_ENABLED !== 'true') return;
   const model = environment.RAG_GENERATION_MODEL ?? DEFAULT_MODEL;
-  const primaryKey = environment.OPENROUTER_API_KEY;
+  const freeModel = environment.RAG_GENERATION_FREE_FALLBACK_MODEL ?? FREE_ROUTER;
+  const useFreeFallback = (environment.RAG_GENERATION_FREE_FALLBACK_ENABLED ?? 'true') === 'true'
+    && model !== FREE_ROUTER && model !== freeModel;
+  if (!freeRouterModel(model) || (useFreeFallback && !freeRouterModel(freeModel))) return;
+
+  const routerKey = environment.OPENROUTER_API_KEY;
   const fallbackKey = environment.RAG_GENERATION_FALLBACK_ENABLED === 'true' ? environment.OPENAI_API_KEY : undefined;
-  const configured = validRouterModel(model) && validKey(primaryKey);
-  if (!configured && !validKey(fallbackKey)) return;
+  if (!validKey(routerKey) && !validKey(fallbackKey)) return;
   assertDirectOpenAITransport();
 
-  return async (input, signal, report) => {
-    signal.throwIfAborted();
-    const primary: GenerationAttempt = {
-      provider: 'openrouter', model: validRouterModel(model) ? model : 'invalid', fallback: false,
-    };
-    let output: z.infer<typeof evidence> | undefined;
-    if (configured) output = await requestEvidence(input, signal, primary, primaryKey);
-    else primary.failure = 'configuration';
-    report?.(primary);
-    signal.throwIfAborted();
-    if (output) return { output, usage: primary.usage };
+  const stages: Pick<GenerationAttempt, 'provider' | 'model'>[] = [{ provider: 'openrouter', model }];
+  if (useFreeFallback && validKey(routerKey)) stages.push({ provider: 'openrouter', model: freeModel });
+  if (validKey(fallbackKey)) stages.push({ provider: 'openai', model: FALLBACK_MODEL });
 
-    if (validKey(fallbackKey)) {
-      const fallback: GenerationAttempt = {
-        provider: 'openai', model: FALLBACK_MODEL, fallback: true, fallbackReason: primary.failure,
-      };
-      output = await requestEvidence(input, signal, fallback, fallbackKey);
-      report?.(fallback);
+  return async (input, signal, report) => {
+    let reason: Failure | undefined;
+    for (const stage of stages) {
       signal.throwIfAborted();
-      if (output) return { output, usage: fallback.usage };
+      const attempt: GenerationAttempt = {
+        ...stage, fallback: !!reason, ...(reason && { fallbackReason: reason }),
+      };
+      const key = stage.provider === 'openrouter' ? routerKey : fallbackKey;
+      let output: z.infer<typeof evidence> | undefined;
+      if (validKey(key)) output = await requestEvidence(input, signal, attempt, key);
+      else attempt.failure = 'configuration';
+      report?.(attempt);
+      signal.throwIfAborted();
+      if (output) return { output, usage: attempt.usage };
+      reason = attempt.failure;
     }
     throw new Error('RAG generation unavailable');
   };
