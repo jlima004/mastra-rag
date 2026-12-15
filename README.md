@@ -167,19 +167,25 @@ Configure estas variáveis **somente no backend Mastra**. Mantenha as chaves for
 | --- | --- |
 | `OPENROUTER_API_KEY` | Credencial do OpenRouter para geração e embeddings. |
 | `RAG_GENERATION_ENABLED` | Somente `true` habilita a geração. O padrão é `false`. |
-| `RAG_GENERATION_MODEL` | Padrão `nvidia/nemotron-3-ultra-550b-a55b:free`. Para trocar, altere apenas esta variável para o ID de um modelo OpenRouter compatível com chamadas de função. |
+| `RAG_GENERATION_MODEL` | Padrão `nvidia/nemotron-3-ultra-550b-a55b:free`. Aceita `provedor/modelo:free` ou `openrouter/free`. |
+| `RAG_GENERATION_FREE_FALLBACK_ENABLED` | Habilita a segunda tentativa gratuita. O padrão é `true`. |
+| `RAG_GENERATION_FREE_FALLBACK_MODEL` | Padrão `openrouter/free`. Aceita os mesmos formatos do principal. |
 | `RAG_GENERATION_FALLBACK_ENABLED` | Somente `true` autoriza uma tentativa direta com `gpt-4.1-mini` em caso de falha técnica. O padrão é `false`. |
 | `OPENAI_API_KEY` | Necessária para o fallback de geração ou para embeddings diretos da OpenAI. |
 | `RAG_EMBEDDING_PROVIDER` | Aceita `openrouter` (padrão) ou `openai` para consultas e ingestão. |
 | `RAG_QUERY_EMBEDDINGS_ENABLED` | Habilita o embedding de consultas com `true`. O padrão é `false`. |
 
-Ao migrar, substitua o antigo `RAG_GENERATION_MODEL=openai/gpt-4.1-mini` pelo ID do Nemotron para selecionar a variante gratuita. Um valor explícito continua valendo como ID de modelo no OpenRouter e pode gerar cobrança.
+A geração tenta o modelo principal, depois o fallback gratuito e, por último, a OpenAI direta se autorizada. Se o principal já for `openrouter/free` ou os IDs forem iguais, o segundo estágio é omitido. Sem credencial válida do OpenRouter, apenas a OpenAI direta pode ser usada, com autorização e chave válidas.
+
+Um ID inválido ou pago em um estágio ativo do OpenRouter bloqueia a geração antes da recuperação. Se ainda usa `openai/gpt-4.1-mini` como principal, substitua-o por um ID gratuito. Cada envio exige suporte aos parâmetros (`provider.require_parameters=true`), desativa o fallback interno (`allow_fallbacks=false`) e fixa [`provider.max_price`](https://openrouter.ai/docs/guides/routing/provider-selection#max-price) em zero para entrada, saída, requisição e imagem. A indisponibilidade de uma variante gratuita nunca remove o sufixo `:free`.
 
 A geração envia a pergunta e as passagens a `https://openrouter.ai/api/v1/chat/completions`. O servidor lê os argumentos de uma única [chamada de função](https://openrouter.ai/docs/guides/features/tool-calling) declarativa, sem executar a função ou enviar uma segunda mensagem. A OpenAI direta usa Structured Outputs. Ambos os caminhos validam o mesmo esquema e os IDs antes de exibir trechos literais e fontes oficiais.
 
-O fallback reutiliza os mesmos candidatos em caso de limite de requisições, modelo indisponível, falha de configuração ou autenticação, erro de comunicação, timeout ou saída estruturada inválida ou truncada. Uma seleção válida, inclusive parcial, uma abstenção ou um cancelamento recebido pelo agente encerra a consulta sem fallback. O evento `RAG evidence selection` registra em `generationAttempts` provedor, modelo, uso informado, acionamento do fallback e códigos de falha, sem perguntas, trechos ou erros brutos.
+Cada estágio faz uma única tentativa de até 25 segundos, dentro do limite compartilhado de 120 segundos do chat, inclusive a recuperação. Falhas técnicas, como limite de requisições, modelo indisponível, erro de autenticação ou timeout da tentativa, e saídas estruturalmente inválidas ou truncadas permitem avançar com as mesmas passagens. Uma resposta válida, inclusive parcial, uma abstenção, o cancelamento ou o fim do prazo total encerram a sequência.
 
-**O fallback pode gerar cobrança.** Uma falha de comunicação ou timeout não garante ausência de consumo no OpenRouter. O modelo gratuito de geração também não implica embeddings gratuitos.
+O evento `RAG evidence selection` registra em `generationAttempts` o provedor, o modelo informado na resposta (ou o solicitado quando indisponível), `requestedModel` quando diferente, uso informado, falha e motivo de cada fallback. Perguntas, trechos e erros brutos ficam fora do evento.
+
+**A OpenAI direta pode gerar cobrança.** O limite de preço da geração no OpenRouter não se aplica aos embeddings nem à OpenAI direta.
 
 O [transporte de embeddings do OpenRouter](https://openrouter.ai/docs/api/api-reference/embeddings/submit-an-embedding-request) usa `https://openrouter.ai/api/v1/embeddings` com `openai/text-embedding-3-small`. O transporte direto usa `text-embedding-3-small`. Ambos mantêm 1.536 dimensões e o espaço `chunks_te3s_1536_v1`. A escolha ocorre antes do envio. Falhas de embedding não acionam outro provedor e o ledger H11 mantém a reserva para consumo ambíguo. O fallback de geração não resolve falhas na recuperação.
 
