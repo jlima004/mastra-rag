@@ -5,7 +5,7 @@ import { SpanType } from '@mastra/core/observability';
 import { parseRetrievalRequest, retrievePublishedChunks } from '../retrieval/retrieve.ts';
 import { loadRetrievalDependencies } from '../retrieval/runtime.ts';
 import { formatEvidence, INSUFFICIENT_CONTEXT, prepareEvidence } from './evidence.ts';
-import { GENERATION_INSTRUCTIONS, type GenerationUsage, loadGeneration } from './generation.ts';
+import { GENERATION_INSTRUCTIONS, type GenerationAttempt, type GenerationUsage, loadGeneration } from './generation.ts';
 
 export const RAG_AGENT_ID = 'rag';
 export const GENERATION_DISABLED = 'A geração de respostas RAG está desabilitada ou sem configuração autorizada.';
@@ -37,6 +37,7 @@ type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
     id: number; chunkId: string; charStart: number; charEnd: number; selected: boolean;
     rejection?: 'generation_unavailable' | 'invalid_proposal' | 'selection_limit' | 'not_proposed';
   }[];
+  generationAttempts?: GenerationAttempt[];
   generationUsage?: GenerationUsage;
   graph?: NonNullable<Awaited<ReturnType<RetrieveForAgent>>['graph']>;
 };
@@ -83,7 +84,9 @@ function createRagModel(
       }
 
       diagnostic.outcome = 'generation_failed';
-      const { output, usage } = await generate({ pergunta: request.query, trechos }, signal);
+      const { output, usage } = await generate({ pergunta: request.query, trechos }, signal, attempt => {
+        (diagnostic.generationAttempts ??= []).push(attempt);
+      });
       diagnostic.generationUsage = usage;
       signal.throwIfAborted();
       const { text, ...selection } = formatEvidence(output, byId);

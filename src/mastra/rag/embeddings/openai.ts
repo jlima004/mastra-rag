@@ -16,6 +16,20 @@ export const OPENAI_EMBEDDING_CONFIG = Object.freeze({
   maxInputsPerCall: 128,
   maxInputTokens: 512,
 });
+const OPENROUTER_EMBEDDING_CONFIG = Object.freeze({
+  ...OPENAI_EMBEDDING_CONFIG,
+  endpoint: 'https://openrouter.ai/api/v1/embeddings',
+  provider: 'openrouter',
+  model: `openai/${SPACE.embeddingModel}`,
+});
+
+export function embeddingConfig(value = process.env.RAG_EMBEDDING_PROVIDER ?? 'openrouter') {
+  if (value === 'openrouter') return OPENROUTER_EMBEDDING_CONFIG;
+  if (value === 'openai') return OPENAI_EMBEDDING_CONFIG;
+  throw new RagEmbeddingError('EMBED_TRANSPORT_CONFIG_INVALID');
+}
+
+type Transport = ReturnType<typeof embeddingConfig>['provider'];
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_ERROR_BYTES = 16 * 1024;
 const TIMEOUT_MS = 25_000;
@@ -24,8 +38,8 @@ const NON_RETRYABLE_QUOTA = new Set([
   'organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
 ]);
 
-function credential(): string | undefined {
-  const value = process.env.OPENAI_API_KEY;
+function credential(provider: Transport): string | undefined {
+  const value = provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : process.env.OPENAI_API_KEY;
   return value && /^[!-~]+$/.test(value) ? value : undefined;
 }
 
@@ -38,8 +52,8 @@ export function assertDirectOpenAITransport(): void {
   }
 }
 
-export function hasOpenAIEmbeddingCredential(): boolean {
-  return credential() !== undefined;
+export function hasEmbeddingCredential(provider: Transport): boolean {
+  return credential(provider) !== undefined;
 }
 
 export function parseRetryAfter(raw: string | null, nowMs = Date.now()): number | null {
@@ -118,14 +132,14 @@ async function httpFailure(response: Response, signal: AbortSignal): Promise<Rag
   return new RagEmbeddingError('EMBED_PROVIDER_FAILURE');
 }
 
-function validateResponse(raw: unknown, count: number, signal: AbortSignal) {
+function validateResponse(raw: unknown, count: number, signal: AbortSignal, model: string) {
   const envelope = object(raw);
   const usage = object(envelope?.usage);
   const tokens = requireEmbeddingUsage({ tokens: usage?.prompt_tokens });
   if (tokens < 1 || usage?.total_tokens !== tokens) throw new RagEmbeddingError('EMBED_USAGE_INVALID');
   try {
     if (signal.aborted) throw new RagEmbeddingError('EMBED_ABORTED');
-    if (envelope?.object !== 'list' || envelope.model !== SPACE.embeddingModel ||
+    if (envelope?.object !== 'list' || envelope.model !== model ||
         !Array.isArray(envelope.data) || envelope.data.length !== count) {
       throw new RagEmbeddingError('EMBED_PROVIDER_FAILURE');
     }
@@ -155,7 +169,14 @@ function validateResponse(raw: unknown, count: number, signal: AbortSignal) {
 export function createOpenAIEmbeddingProvider(
   { allowPaidCalls = false }: Readonly<{ allowPaidCalls?: boolean }> = {},
 ): EmbeddingProvider {
-  const { endpoint, model, dimension, spaceId, maxInputsPerCall, maxInputTokens } = OPENAI_EMBEDDING_CONFIG;
+  return createEmbeddingProvider({ provider: 'openai', allowPaidCalls });
+}
+
+export function createEmbeddingProvider(
+  { provider, allowPaidCalls = false }: Readonly<{ provider?: Transport; allowPaidCalls?: boolean }> = {},
+): EmbeddingProvider {
+  const config = embeddingConfig(provider);
+  const { endpoint, model, dimension, spaceId, maxInputsPerCall, maxInputTokens } = config;
   return Object.freeze({
     spaceId, dimension, maxInputsPerCall, maxInputTokens,
     async embed(inputs, options) {
@@ -169,7 +190,7 @@ export function createOpenAIEmbeddingProvider(
       }
       if (options.signal.aborted) throw new RagEmbeddingError('EMBED_ABORTED');
       assertDirectOpenAITransport();
-      const key = credential();
+      const key = credential(config.provider);
       if (!key) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
       const exactInputs = [...inputs];
       try {
@@ -185,6 +206,7 @@ export function createOpenAIEmbeddingProvider(
       try {
         const response = await postOpenAI(endpoint, key, {
           model, input: exactInputs, dimensions: dimension, encoding_format: 'float',
+          ...(config.provider === 'openrouter' ? { provider: { allow_fallbacks: false } } : {}),
         }, signal);
         if (!response.ok) throw await httpFailure(response, signal);
         raw = await readJSON(response, MAX_RESPONSE_BYTES, signal);
@@ -192,7 +214,7 @@ export function createOpenAIEmbeddingProvider(
         if (error instanceof RagEmbeddingError) throw error;
         throw new RagEmbeddingError(signal.aborted ? 'EMBED_ABORTED' : 'EMBED_PROVIDER_FAILURE');
       }
-      return validateResponse(raw, exactInputs.length, signal);
+      return validateResponse(raw, exactInputs.length, signal, model);
     },
   } satisfies EmbeddingProvider);
 }

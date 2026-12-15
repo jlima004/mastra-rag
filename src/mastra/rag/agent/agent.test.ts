@@ -377,14 +377,14 @@ test('sends document injection as isolated data and refuses an injected referenc
     return Response.json({
       usage: { prompt_tokens: 211, completion_tokens: 29, total_tokens: 240 },
       choices: [{ finish_reason: 'stop', message: {
-        content: JSON.stringify({ pontos: [{ ponto: 'Regra', passagens: [999] }] }),
+        content: JSON.stringify({ pontos: [{ ponto: 'Regra', passagens: [999], lacuna: false }] }),
       } }],
     });
   });
   const usage: unknown[] = [];
   const agent = createRagAgent(async () => ({ spaceId, status: 'ok', results: [hit(3, 1, injected)] }),
     () => loadGeneration({
-      RAG_GENERATION_ENABLED: 'true', RAG_GENERATION_MODEL: 'openai/gpt-4.1-mini', OPENAI_API_KEY: 'synthetic',
+      RAG_GENERATION_ENABLED: 'true', RAG_GENERATION_FALLBACK_ENABLED: 'true', OPENAI_API_KEY: 'synthetic',
     }), diagnostic => usage.push(diagnostic.generationUsage));
   const stream = await agent.stream([
     { role: 'user', content: 'Pergunta anterior fora do escopo' },
@@ -404,7 +404,7 @@ test('does not retry when the provider is unavailable', async t => {
   const diagnostics: unknown[] = [];
   const agent = createRagAgent(async () => ({ spaceId, status: 'ok', results: [hit(3, 1)] }),
     () => loadGeneration({
-      RAG_GENERATION_ENABLED: 'true', RAG_GENERATION_MODEL: 'openai/gpt-4.1-mini', OPENAI_API_KEY: 'synthetic',
+      RAG_GENERATION_ENABLED: 'true', OPENROUTER_API_KEY: 'synthetic',
     }), diagnostic => diagnostics.push(diagnostic));
   const response = await agent.generate('Qual é o artigo?', { modelSettings: { maxRetries: 9 } });
   assert.match(response.text, /temporariamente indisponível/);
@@ -412,4 +412,176 @@ test('does not retry when the provider is unavailable', async t => {
   assert.equal(diagnostics.length, 1);
   assert.match(JSON.stringify(diagnostics), /generation_failed.*chunk-1/);
   assert.doesNotMatch(JSON.stringify(diagnostics), /provider-private|Qual é o artigo/);
+});
+
+const routerUrl = 'https://openrouter.ai/api/v1/chat/completions';
+const openaiUrl = 'https://api.openai.com/v1/chat/completions';
+const enabled = {
+  RAG_GENERATION_ENABLED: 'true', OPENROUTER_API_KEY: 'router-private',
+  RAG_GENERATION_FALLBACK_ENABLED: 'true', OPENAI_API_KEY: 'openai-private',
+};
+const point = { ponto: 'private-label', passagens: [1], lacuna: false };
+const tool = (output: unknown) => ({
+  type: 'function', function: { name: 'rag_evidence', arguments: JSON.stringify(output) },
+});
+const toolResult = (calls: unknown[], finish = 'tool_calls') => Response.json({
+  choices: [{ finish_reason: finish, message: { content: 'private-content', tool_calls: calls } }],
+});
+const fallbackResult = () => Response.json({
+  model: 'gpt-4.1-mini-2025-04-14',
+  choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ pontos: [point] }) } }],
+});
+
+test('OpenRouter uses one declarative tool and only renders validated evidence, including gaps and abstentions', async t => {
+  const proposals = [
+    { pontos: [point] },
+    { pontos: [{ ...point, lacuna: true }] },
+    { pontos: [{ ...point, passagens: [1, 999] }] },
+    { pontos: [] },
+    { pontos: [{ ...point, passagens: [], lacuna: true }] },
+  ];
+  const outcomes = ['answered', 'partial', 'partial', 'model_abstained', 'model_abstained'];
+  const requests: RequestInit[] = [];
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
+    requests.push(request);
+    return toolResult([tool(proposals[requests.length - 1])]);
+  });
+  const diagnostics: Parameters<NonNullable<Parameters<typeof createRagAgent>[2]>>[0][] = [];
+  for (const [i, outcome] of outcomes.entries()) {
+    const model = i ? 'another/compatible:free' : undefined;
+    const agent = createRagAgent(async () => ({ spaceId, status: 'ok', results: [hit(3, 1)] }),
+      () => loadGeneration({ ...enabled, RAG_GENERATION_MODEL: model }), result => diagnostics.push(result));
+    const text = await (await agent.stream('private-question')).text;
+    assert.equal(fetch.mock.callCount(), i + 1);
+    assert.equal(fetch.mock.calls[i].arguments[0], routerUrl);
+    const request = requests[i];
+    assert.equal(new Headers(request.headers).get('authorization'), 'Bearer router-private');
+    assert.equal(request.redirect, 'error');
+    const body = await new Response(request.body).json();
+    assert.equal(body.model, model ?? 'nvidia/nemotron-3-ultra-550b-a55b:free');
+    assert.equal(body.max_tokens, MAX_COMPLETION_TOKENS);
+    assert.equal(body.provider.allow_fallbacks, false);
+    assert.equal(body.response_format, undefined);
+    assert.equal(body.tools.length, 1);
+    assert.equal(body.tools[0].function.name, 'rag_evidence');
+    assert.deepEqual(body.tool_choice, { type: 'function', function: { name: 'rag_evidence' } });
+    assert.equal(body.tools[0].function.parameters.additionalProperties, false);
+    assert.equal(diagnostics[i].outcome, outcome);
+    assert.deepEqual(diagnostics[i].generationAttempts, [
+      { provider: 'openrouter', model: body.model, fallback: false, usage: undefined },
+    ]);
+    assert.doesNotMatch(text + JSON.stringify(diagnostics[i]), /private/);
+    if (outcome === 'model_abstained') assert.equal(text, INSUFFICIENT_CONTEXT);
+    else {
+      assert.equal(text.startsWith(PARTIAL_CONTEXT), outcome === 'partial');
+      assert.ok(text.includes(source) && text.includes('ato escrito'));
+    }
+  }
+});
+
+test('technical failures permit exactly one OpenAI Structured Outputs fallback with the same evidence', async t => {
+  const call = tool({ pontos: [point] });
+  const scenarios = [
+    ['rate_limit', () => new Response('private', { status: 429 })],
+    ['authentication', () => new Response('private', { status: 401 })],
+    ['model_unavailable', () => new Response('private', { status: 404 })],
+    ['network', () => { throw new Error('private'); }],
+    ['truncated', () => toolResult([call], 'length')],
+    ['invalid_response', () => toolResult([])],
+    ['invalid_response', () => toolResult([call, call])],
+    ['invalid_response', () => toolResult([{ ...call, function: { ...call.function, name: 'other' } }])],
+    ['invalid_response', () => toolResult([{ ...call, function: { ...call.function, arguments: '{' } }])],
+    ['invalid_response', () => toolResult([tool({ pontos: [{ ...point, extra: 'private' }] })])],
+    ['invalid_response', () => toolResult([tool({ pontos: [{ ...point, passagens: ['1'] }] })])],
+    ['invalid_response', () => toolResult([tool({ pontos: [{ ponto: 'private', passagens: [1] }] })])],
+  ] as const;
+  for (const [reason, fail] of scenarios) {
+    await t.test(reason, async t => {
+      const fetch = t.mock.method(globalThis, 'fetch', async (url: string, _request: RequestInit) =>
+        url === routerUrl ? fail() : fallbackResult());
+      const diagnostics: Parameters<NonNullable<Parameters<typeof createRagAgent>[2]>>[0][] = [];
+      let retrievals = 0;
+      const agent = createRagAgent(async () => {
+        retrievals++;
+        return { spaceId, status: 'ok', results: [hit(3, 1)] };
+      }, () => loadGeneration(enabled), result => diagnostics.push(result));
+      const { text } = await agent.generate('private-question', { modelSettings: { maxRetries: 8 } });
+      assert.ok(text.includes(source) && text.includes('ato escrito'));
+      assert.equal(retrievals, 1);
+      assert.deepEqual(fetch.mock.calls.map(item => item.arguments[0]), [routerUrl, openaiUrl]);
+      const [primary, fallback] = fetch.mock.calls.map(item => item.arguments[1]);
+      assert.ok(primary && fallback);
+      assert.equal(new Headers(fallback.headers).get('authorization'), 'Bearer openai-private');
+      const router = await new Response(primary.body).json();
+      const direct = await new Response(fallback.body).json();
+      assert.deepEqual(direct.messages, router.messages);
+      assert.equal(direct.model, 'gpt-4.1-mini');
+      assert.equal(direct.response_format.json_schema.strict, true);
+      assert.deepEqual(direct.response_format.json_schema.schema, router.tools[0].function.parameters);
+      assert.equal(direct.tools, undefined);
+      assert.equal(direct.max_completion_tokens, MAX_COMPLETION_TOKENS);
+      const attempts = diagnostics[0].generationAttempts!;
+      assert.equal(attempts[0].failure, reason);
+      assert.equal(attempts[1].fallbackReason, reason);
+      assert.equal(attempts[1].fallback, true);
+      assert.equal(attempts[1].provider, 'openai');
+      assert.equal(attempts[1].model, 'gpt-4.1-mini-2025-04-14');
+      assert.doesNotMatch(text + JSON.stringify(diagnostics), /private/);
+    });
+  }
+});
+
+test('caller cancellation before or during the primary never dispatches fallback', async t => {
+  const abort = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    abort.abort();
+    throw new Error('private');
+  });
+  const generate = loadGeneration(enabled)!;
+  const input = { pergunta: 'synthetic', trechos: [] };
+  await assert.rejects(generate(input, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 0);
+  await assert.rejects(generate(input, abort.signal), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('provider timeout leaves a fresh signal for fallback', async t => {
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => timeout.signal.aborted ? new AbortController().signal : timeout.signal);
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    if (url === routerUrl) timeout.abort();
+    request.signal!.throwIfAborted();
+    return fallbackResult();
+  });
+  const reasons: unknown[] = [];
+  await loadGeneration(enabled)!({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
+    attempt => reasons.push(attempt.fallbackReason));
+  assert.deepEqual(reasons, [undefined, 'timeout']);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('only explicit true permits fallback and failure of both providers is sanitized', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('private', { status: 503 }));
+  for (const flag of [undefined, 'false', 'TRUE', 'true']) {
+    const before = fetch.mock.callCount();
+    const agent = createRagAgent(async () => ({ spaceId, status: 'ok', results: [hit(3, 1)] }),
+      () => loadGeneration({ ...enabled, RAG_GENERATION_FALLBACK_ENABLED: flag }));
+    const { text } = await agent.generate('synthetic');
+    assert.match(text, /temporariamente indisponível/);
+    assert.doesNotMatch(text, /private/);
+    assert.equal(fetch.mock.callCount() - before, flag === 'true' ? 2 : 1);
+  }
+});
+
+test('missing credentials or malformed primary model go straight to authorized fallback', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string) => fallbackResult());
+  const reasons: unknown[] = [];
+  for (const config of [{ OPENROUTER_API_KEY: '' }, { RAG_GENERATION_MODEL: 'bad model' }]) {
+    const generate = loadGeneration({ ...enabled, ...config })!;
+    await generate({ pergunta: 'synthetic', trechos: [] }, new AbortController().signal,
+      attempt => { if (attempt.fallback) reasons.push(attempt.fallbackReason); });
+  }
+  assert.deepEqual(reasons, ['configuration', 'configuration']);
+  assert.deepEqual(fetch.mock.calls.map(item => item.arguments[0]), [openaiUrl, openaiUrl]);
+  assert.equal(loadGeneration({ ...enabled, RAG_GENERATION_ENABLED: 'false' }), undefined);
 });

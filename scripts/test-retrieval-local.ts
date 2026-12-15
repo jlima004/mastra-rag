@@ -5,7 +5,7 @@ import { Mastra } from '@mastra/core/mastra';
 import { createHonoServer } from '@mastra/deployer/server';
 import { sha256 } from '../src/mastra/rag/contracts/ids.ts';
 import { readEmbeddingBudget, reconcileEmbeddingAttempt } from '../src/mastra/rag/embeddings/durable-budget.ts';
-import { RagEmbeddingError } from '../src/mastra/rag/embeddings/errors.ts';
+import { createEmbeddingProvider } from '../src/mastra/rag/embeddings/openai.ts';
 import type { EmbeddingProvider } from '../src/mastra/rag/embeddings/provider.ts';
 import { withTransaction } from '../src/mastra/rag/ingestion/database.ts';
 import { RETRIEVAL_SPACE } from '../src/mastra/rag/retrieval/query-embedding.ts';
@@ -193,13 +193,15 @@ test('publication changes trigger one fresh search with the same query vector', 
   assert.deepEqual(result.results.map(row => row.citation.versionId), [versionId(sourceId, 'v2')]);
 });
 
-test('ambiguous failures retain exposure and overage blocks later query dispatch', async () => {
+test('ambiguous OpenRouter failures retain exposure and overage blocks later query dispatch', async t => {
+  const previous = process.env;
+  process.env = { ...previous, OPENROUTER_API_KEY: 'synthetic-router', OPENAI_API_KEY: 'synthetic-openai' };
+  t.after(() => { process.env = previous; });
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string) => new Response(null, { status: 503 }));
+  const mock = createEmbeddingProvider({ provider: 'openrouter', allowPaidCalls: true });
+  await assert.rejects(run({ sourceIds: [sourceId], mock }), { code: 'EMBED_CALL_LIMIT_REACHED' });
+  assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), ['https://openrouter.ai/api/v1/embeddings']);
   const before = calls;
-  await assert.rejects(run({ sourceIds: [sourceId], mock: { ...provider, async embed() {
-    calls++;
-    throw new RagEmbeddingError('EMBED_PROVIDER_TRANSIENT', { retryable: true });
-  } } }), { code: 'EMBED_CALL_LIMIT_REACHED' });
-  assert.equal(calls, before + 1);
   const { rows: [unresolved] } = await owner.query(`SELECT held_tokens::int, reserved_tokens, closed_at
     FROM rag.embedding_reservation r JOIN rag.embedding_attempt a USING(job_id,reserved_tokens)
     WHERE purpose='query' AND a.state='unknown'`);
@@ -214,7 +216,7 @@ test('ambiguous failures retain exposure and overage blocks later query dispatch
     FROM rag.embedding_reservation JOIN rag.embedding_attempt USING(job_id) WHERE state='overage' AND purpose='query'`);
   assert.equal(overage.held_tokens, 4001);
   await assert.rejects(run({ sourceIds: [sourceId] }), { code: 'EMBED_RECONCILIATION_REQUIRED' });
-  assert.equal(calls, before + 2);
+  assert.equal(calls, before + 1);
   await withTransaction(owner, tx => reconcileEmbeddingAttempt(tx, overage.attempt_id, 1));
 });
 

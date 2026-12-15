@@ -7,7 +7,7 @@ import {
   approvedProviderCallLimit, executeApprovedIngestion, ingestionFailureCode, isApprovedSource, readDocuments, readPreflight,
   type ApprovedSource,
 } from '../src/mastra/rag/ingestion/h11.ts';
-import { assertDirectOpenAITransport } from '../src/mastra/rag/embeddings/openai.ts';
+import { assertDirectOpenAITransport, embeddingConfig } from '../src/mastra/rag/embeddings/openai.ts';
 import { MVP_EXPERIMENTAL_CORPUS, validateMvpSnapshot, type MvpSnapshotPin } from '../src/mastra/rag/processing/mvp-corpus.ts';
 import { SUPABASE_PROJECT_REF, type DatabaseEnvironment } from '../src/mastra/storage/supabase-config.ts';
 import { verifySupabaseRuntimeReadonly } from '../src/mastra/storage/supabase-runtime-probe.ts';
@@ -26,7 +26,7 @@ export function parseH11Command(args: readonly string[]): Command {
     return { kind: 'dry-run', directory: args[1] };
   }
   if (args.length === 5 && args[0] === 'execute' && isApprovedSource(args[1]) && directoryArg(args[2]) &&
-      args[3] === '--confirm-paid-openai') {
+      args[3] === `--confirm-paid-${embeddingConfig().provider}`) {
     const maxProviderCalls = approvedProviderCallLimit(args[1]);
     if (args[4] === `--max-provider-calls=${maxProviderCalls}`) {
       return { kind: 'execute', directory: args[2], sourceId: args[1], maxProviderCalls };

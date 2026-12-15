@@ -374,13 +374,10 @@ test('physical PgVector dimension drift blocks admission before dispatch', async
 });
 
 test('direct transport dispatches only after durable admission and persists indexed vectors and usage', async t => {
+  const previous = process.env;
+  process.env = { ...previous, RAG_EMBEDDING_PROVIDER: 'openai' };
+  t.after(() => { process.env = previous; });
   const key = 'synthetic-local-h11';
-  const originalKey = process.env.OPENAI_API_KEY;
-  t.after(() => {
-    if (originalKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = originalKey;
-  });
-
   let calls = 0;
   let input = snapshot('h11-direct');
   let mode = 'success';

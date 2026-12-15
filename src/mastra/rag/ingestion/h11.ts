@@ -4,7 +4,7 @@ import type { EmbeddingProvider } from '../embeddings/provider.ts';
 import { RagEmbeddingError } from '../embeddings/errors.ts';
 import { E2_MEASURED_TOKENIZER, prepareMeasuredEmbeddingPlan } from '../embeddings/measured-preflight.ts';
 import {
-  assertDirectOpenAITransport, createOpenAIEmbeddingProvider, hasOpenAIEmbeddingCredential, OPENAI_EMBEDDING_CONFIG,
+  assertDirectOpenAITransport, createEmbeddingProvider, embeddingConfig, hasEmbeddingCredential,
 } from '../embeddings/openai.ts';
 import {
   estimateH11EmbeddingCostMicroUsd, H11_MVP_POLICY, quoteH11OfflineReservation,
@@ -39,18 +39,24 @@ export function approvedProviderCallLimit(sourceId: ApprovedSource): 1 | 2 {
 }
 
 export type H11Provider = Readonly<{
+  config?: ReturnType<typeof embeddingConfig>;
   planning: EmbeddingProvider;
   assertTransport: () => void;
   hasCredential: () => boolean;
   forExecution: () => EmbeddingProvider;
 }>;
 
-export const openAIH11Provider: H11Provider = {
-  planning: createOpenAIEmbeddingProvider(),
-  assertTransport: assertDirectOpenAITransport,
-  hasCredential: hasOpenAIEmbeddingCredential,
-  forExecution: () => createOpenAIEmbeddingProvider({ allowPaidCalls: true }),
-};
+export function configuredH11Provider(): H11Provider {
+  const config = embeddingConfig();
+  const { provider } = config;
+  return {
+    config,
+    planning: createEmbeddingProvider({ provider }),
+    assertTransport: assertDirectOpenAITransport,
+    hasCredential: () => hasEmbeddingCredential(provider),
+    forExecution: () => createEmbeddingProvider({ provider, allowPaidCalls: true }),
+  };
+}
 
 export function approvedSnapshot(sourceId: string): MvpSnapshotPin {
   const pin = MVP_EXPERIMENTAL_CORPUS.snapshots.find(pin => pin.sourceId === sourceId);
@@ -80,7 +86,7 @@ export function prepareApprovedPlan(input: ValidatedIngestionInput, provider: H1
   };
 }
 
-export async function readPreflight(tx: Transaction, provider: H11Provider = openAIH11Provider) {
+export async function readPreflight(tx: Transaction, provider: H11Provider = configuredH11Provider()) {
   provider.assertTransport();
   // Verify the installed package through E2's version check even with no input.
   prepareMeasuredEmbeddingPlan(provider.planning, []);
@@ -137,7 +143,7 @@ export async function readPreflight(tx: Transaction, provider: H11Provider = ope
     ...(space.status === 'building' ? ['HOSTED_SPACE_ACTIVATION_PENDING'] : []),
   ];
   return {
-    provider: OPENAI_EMBEDDING_CONFIG, tokenizer: E2_MEASURED_TOKENIZER, spaceStatus: space.status,
+    provider: provider.config, tokenizer: E2_MEASURED_TOKENIZER, spaceStatus: space.status,
     catalogCompatible: true, durableControlsPresent: true, credentialPresent, pending,
     budget, attempts,
   };
@@ -154,7 +160,7 @@ export async function previewSnapshot(
   tx: Transaction,
   input: ValidatedIngestionInput,
   preflight: Awaited<ReturnType<typeof readPreflight>>,
-  provider: H11Provider = openAIH11Provider,
+  provider: H11Provider = configuredH11Provider(),
 ) {
   const { sourceId } = input.source;
   if (!isApprovedSource(sourceId)) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
@@ -239,7 +245,7 @@ export async function readDocuments(tx: Transaction, inputs: readonly ValidatedI
 /** Reopen the frozen pair and repeat H11 preflight at the write boundary. */
 export async function executeApprovedIngestion(
   pool: Pool, directory: string, sourceId: string, signal?: AbortSignal,
-  provider: H11Provider = openAIH11Provider,
+  provider: H11Provider = configuredH11Provider(),
 ) {
   if (!provider.hasCredential()) throw new RagEmbeddingError('EMBED_CREDENTIAL_UNAVAILABLE');
   if (!isApprovedSource(sourceId)) throw new OpsError('H11_SOURCE_UNAUTHORIZED');
