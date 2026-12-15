@@ -1,7 +1,73 @@
 import { test, expect, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 
-const password = process.env.TEST_PASSWORD!;
+import { createHash } from "node:crypto";
+const user = {
+  id: "123",
+  email: "leitora@example.org",
+  app_metadata: { provider: "google" },
+};
+const session = {
+  access_token: "valid",
+  refresh_token: "refresh",
+  expires_in: 3600,
+  token_type: "bearer",
+  user,
+};
+let challenge = "",
+  loggedOut = false;
+const auth = createServer(async (req, res) => {
+  const { pathname, searchParams: params } = new URL(
+    req.url!,
+    "http://127.0.0.1:3216",
+  );
+  const callback = "http://127.0.0.1:3214/auth/callback";
+  if (
+    pathname === "/auth/v1/authorize" &&
+    params.get("provider") === "google" &&
+    params.get("redirect_to") === callback &&
+    params.get("code_challenge_method") === "s256"
+  ) {
+    challenge = params.get("code_challenge")!;
+    res
+      .writeHead(302, {
+        Location: callback + "?code=mock&next=https://example.org",
+      })
+      .end();
+    return;
+  }
+  res.setHeader("Content-Type", "application/json");
+  if (pathname === "/auth/v1/token") {
+    let raw = "";
+    for await (const part of req) raw += part;
+    const body = JSON.parse(raw);
+    if (
+      (params.get("grant_type") === "pkce" &&
+        body.auth_code === "mock" &&
+        createHash("sha256").update(body.code_verifier).digest("base64url") ===
+          challenge) ||
+      (params.get("grant_type") === "refresh_token" &&
+        body.refresh_token === "refresh")
+    ) {
+      challenge = "";
+      res.end(JSON.stringify(session));
+      return;
+    }
+  }
+  if (req.headers.authorization === "Bearer valid") {
+    if (pathname === "/auth/v1/user") {
+      res.end(JSON.stringify(user));
+      return;
+    }
+    if (pathname === "/auth/v1/logout" && params.get("scope") === "local") {
+      loggedOut = true;
+      res.writeHead(204).end();
+      return;
+    }
+  }
+  res.writeHead(401).end(JSON.stringify({ message: "invalid" }));
+});
+
 const headers = { "x-rag-web": "1" };
 const source =
   "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm";
@@ -98,6 +164,7 @@ const backend = createServer(async (req, res) => {
   res.end("data: [DONE]\n\n");
 });
 test.beforeAll(async () => {
+  await new Promise<void>((resolve) => auth.listen(3216, "127.0.0.1", resolve));
   await new Promise<void>((resolve) =>
     backend.listen(3215, "127.0.0.1", resolve),
   );
@@ -105,6 +172,8 @@ test.beforeAll(async () => {
 test.afterAll(() => {
   backend.closeAllConnections();
   backend.close();
+  auth.closeAllConnections();
+  auth.close();
 });
 test.beforeEach(() => {
   calls.length = 0;
@@ -112,8 +181,8 @@ test.beforeEach(() => {
 });
 async function login(page: Page) {
   await page.goto("/");
-  await page.getByLabel("Chave de acesso").fill(password);
-  await page.getByText("Entrar").click();
+
+  await page.getByRole("button", { name: "Continuar com Google" }).click();
   await expect(page.getByLabel("Pergunta", { exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => true));
 }
@@ -134,7 +203,7 @@ async function capture(page: Page, name: string) {
       animations: "disabled",
     });
 }
-test("acesso privado, catálogo mínimo e corpo controlado", async ({
+test("login Google, catálogo mínimo e corpo controlado", async ({
   page,
   request,
 }) => {
@@ -151,8 +220,9 @@ test("acesso privado, catálogo mínimo e corpo controlado", async ({
         data: { password: "wrong" },
       })
     ).status(),
-  ).toBe(401);
+  ).toBe(404);
   await login(page);
+  await expect(page.locator(".access")).toHaveText(user.email);
   const api = page.request;
   await expect((await api.get("/api/documents")).json()).resolves.toEqual(
     documents.map((d) => ({ title: d.title, url: d.officialSource })),
@@ -168,7 +238,8 @@ test("acesso privado, catálogo mínimo e corpo controlado", async ({
   ).toBe(400);
   expect(calls).toHaveLength(0);
   await page.getByText("Sair").click();
-  await expect(page.getByText("Entrar")).toBeVisible();
+  await expect(page.getByText("Continuar com Google")).toBeVisible();
+  expect(loggedOut).toBe(true);
   expect((await api.get("/api/documents")).status()).toBe(401);
 });
 test("desktop, streaming progressivo, referências, cópia, envio único e sem memória", async ({
@@ -294,4 +365,71 @@ test("navegação por teclado e menu em tela estreita", async ({ page }) => {
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);
   expect(calls).toHaveLength(0);
+});
+test("callback inválido, identidade forjada e sessão legada", async ({
+  page,
+}) => {
+  await page.context().addCookies([
+    {
+      name: "rag-session",
+      value: "9999999999999.signature",
+      url: "http://127.0.0.1:3214",
+    },
+  ]);
+  await page.setExtraHTTPHeaders({ "x-lastro-email": "fake@example.org" });
+  await page.goto("/auth/callback?code=invalid&next=https://example.org");
+  await expect(page).toHaveURL("/?error=login");
+  await expect(page.getByText("Não foi possível entrar.")).toBeVisible();
+  expect((await page.request.get("/api/documents")).status()).toBe(401);
+});
+test("sessões inválidas, expiradas e renováveis", async ({ page }) => {
+  const api = page.request;
+  async function inject(
+    access_token: string,
+    refresh_token: string,
+    expires_at: number,
+  ) {
+    const value =
+      "base64-" +
+      Buffer.from(
+        JSON.stringify({ ...session, access_token, refresh_token, expires_at }),
+      ).toString("base64url");
+    await page
+      .context()
+      .addCookies([
+        { name: "sb-127-auth-token", value, url: "http://127.0.0.1:3214" },
+      ]);
+  }
+  for (const expiry of [Date.now() / 1000 + 3600, 1]) {
+    await inject("fake", "invalid", expiry);
+    expect((await api.get("/api/documents")).status()).toBe(401);
+    await inject("fake", "invalid", expiry);
+    expect(
+      (
+        await api.post("/api/chat", { headers, data: { question: "x" } })
+      ).status(),
+    ).toBe(401);
+  }
+  await inject("expired", "refresh", 1);
+  await page.goto("/");
+  await expect(page.locator(".access")).toHaveText(user.email);
+  const cookie = (await page.context().cookies()).find(
+    (c) => c.name === "sb-127-auth-token",
+  )!;
+  expect(cookie.httpOnly).toBe(true);
+  expect(Buffer.from(cookie.value.slice(7), "base64url").toString()).toContain(
+    '"access_token":"valid"',
+  );
+});
+
+test("login em tela estreita no tema escuro", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await expect(page.locator("main")).toHaveClass("dark");
+  await expect(page.getByRole("button")).toHaveText("Continuar com Google");
+  await expect(page.locator("input")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(360);
 });
