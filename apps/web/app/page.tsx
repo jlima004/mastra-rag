@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
-import { Login, Workspace } from "./workspace";
+import { Login } from "./login";
+import { Workspace } from "./workspace";
 export default async function Page({
   searchParams,
 }: {

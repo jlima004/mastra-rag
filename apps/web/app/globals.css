@@ -628,40 +628,12 @@ figcaption a {
 }
 
 /* Acesso e painéis */
-.login {
-  min-height: 100svh;
-  display: grid;
-  place-items: center;
-  padding: 36px 24px;
-}
-.login .wrap {
-  width: min(100%, 408px);
-  text-align: center;
-}
-.login .brand {
-  justify-content: center;
-  margin-bottom: 52px;
-  font-size: 28px;
-}
-.login h1 {
-  margin-top: 20px;
-  font-size: 38px;
-}
 .access span,
 .session-email {
   max-width: min(32vw, 300px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.login .btn {
-  max-width: 320px;
-  margin: 32px auto 0;
-  min-height: 48px;
-  width: 100%;
-}
-.login [role="alert"] {
-  margin-top: 16px;
 }
 dialog {
   margin: auto;

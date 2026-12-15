@@ -182,7 +182,7 @@ test.beforeEach(() => {
 async function login(page: Page) {
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Continuar com Google" }).click();
+  await page.getByRole("button", { name: "Continuar com o Google" }).click();
   await expect(page.getByLabel("Pergunta", { exact: true })).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => true));
 }
@@ -238,7 +238,7 @@ test("login Google, catálogo mínimo e corpo controlado", async ({
   ).toBe(400);
   expect(calls).toHaveLength(0);
   await page.getByText("Sair").click();
-  await expect(page.getByText("Continuar com Google")).toBeVisible();
+  await expect(page.getByText("Continuar com o Google")).toBeVisible();
   expect(loggedOut).toBe(true);
   expect((await api.get("/api/documents")).status()).toBe(401);
 });
@@ -422,14 +422,89 @@ test("sessões inválidas, expiradas e renováveis", async ({ page }) => {
   );
 });
 
-test("login em tela estreita no tema escuro", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 640 });
-  await page.emulateMedia({ colorScheme: "dark" });
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const [width, height] of [
+    [1440, 900],
+    [1024, 768],
+    [768, 1024],
+    [390, 844],
+    [320, 568],
+  ]) {
+    test(`login público em ${width} × ${height} · ${colorScheme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.goto("/");
+      await expect(page.locator("main")).toHaveClass(
+        colorScheme === "dark" ? "dark" : "",
+      );
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+        "Entenda a LGPD com base em fontes oficiais.",
+      );
+      const panel = page.getByRole("region", { name: "Acesse o Lastro LGPD" });
+      const google = panel.getByRole("button", {
+        name: "Continuar com o Google",
+      });
+      await page.evaluate(() => document.fonts.ready);
+      await expect(google).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("listitem")).toHaveCount(3);
+      await expect(page.locator("input")).toHaveCount(0);
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+      expect(
+        await panel
+          .locator("img")
+          .evaluateAll((images) =>
+            images.map((image) => (image as HTMLImageElement).naturalWidth > 0),
+          ),
+      ).toEqual([true, true]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+      const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+      const access = await panel.boundingBox();
+      if (width >= 1024) {
+        expect(access!.x).toBeGreaterThan(title!.x + title!.width);
+      } else {
+        expect(access!.y).toBeGreaterThan(title!.y + title!.height);
+      }
+      if (process.env.CAPTURE === "1" && (width === 1440 || width === 390)) {
+        await page.screenshot({
+          path: `../../docs/web/login-${width}-${colorScheme}.png`,
+          fullPage: true,
+        });
+      }
+    });
+  }
+}
+
+test("login por teclado, preferência de tema e nova tentativa após falha", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
+  await page.getByRole("button", { name: "Tema escuro" }).click();
+  await page.goto("/?error=login");
   await expect(page.locator("main")).toHaveClass("dark");
-  await expect(page.getByRole("button")).toHaveText("Continuar com Google");
-  await expect(page.locator("input")).toHaveCount(0);
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth),
-  ).toBeLessThanOrEqual(360);
+  const google = page.getByRole("button", { name: "Continuar com o Google" });
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Não foi possível entrar. Tente novamente.",
+  );
+  await expect(google).toHaveAccessibleDescription(
+    "Não foi possível entrar. Tente novamente.",
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Ir para o acesso" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(google).toBeFocused();
+  await expect(google).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".access")).toHaveText(user.email);
+  expect(calls).toHaveLength(0);
 });
