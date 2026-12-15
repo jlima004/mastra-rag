@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { RequestContext } from '@mastra/core/request-context';
+import type { Pool } from '../ingestion/database.ts';
+import { embedRetrievalQuery } from '../retrieval/query-embedding.ts';
 import { createRagAgent, GENERATION_DISABLED } from './agent.ts';
 import { INSUFFICIENT_CONTEXT, PARTIAL_CONTEXT } from './evidence.ts';
 import { GENERATION_INSTRUCTIONS, loadGeneration, MAX_COMPLETION_TOKENS, MAX_EXCERPTS } from './generation.ts';
@@ -668,4 +671,122 @@ test('cancellation or shared deadline during free fallback prevents paid dispatc
       assert.equal(calls, 2);
     });
   }
+});
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
+
+const syntheticPrompt = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'synthetic' }] }];
+
+for (const reason of ['TimeoutError', 'AbortError']) {
+  test(`blocked retrieval stops waiting on ${reason} and ignores late settlement`, { timeout: 3000 }, async t => {
+    const deadline = new AbortController();
+    const caller = new AbortController();
+    const started = gate();
+    const blocked = gate();
+    const outcomes: string[] = [];
+    let retrievalSignal!: AbortSignal;
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+    const agent = createRagAgent(async (_, signal) => {
+      retrievalSignal = signal;
+      started.release();
+      await blocked.wait;
+      if (reason === 'AbortError') throw new Error('late SQL failure');
+      return { spaceId, status: 'ok', results: [hit(3, 1)] };
+    }, () => loadGeneration(enabled), d => outcomes.push(d.outcome));
+    const model = await agent.getModel();
+    const timeout = AbortSignal.timeout;
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 120_000 ? deadline.signal : timeout(ms));
+    assert.equal(model.specificationVersion, 'v2');
+    const pending = Promise.resolve(model.doGenerate({ prompt: syntheticPrompt, abortSignal: caller.signal }));
+    await started.wait;
+    if (reason === 'TimeoutError') deadline.abort(new DOMException('', reason));
+    else caller.abort();
+    await assert.rejects(pending, { name: reason });
+    assert.deepEqual(outcomes, ['aborted']);
+    assert.ok(retrievalSignal.aborted);
+    blocked.release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(outcomes, ['aborted']);
+    assert.equal(fetch.mock.callCount(), 0);
+  });
+}
+
+test('retrieval within the deadline generates once and removes its abort listener', async () => {
+  let generations = 0;
+  let retrievalSignal!: AbortSignal;
+  const agent = createRagAgent(async (_, signal) => {
+    retrievalSignal = signal;
+    return { spaceId, status: 'ok', results: [hit(3, 1)] };
+  }, () => async () => {
+    generations++;
+    return { output: { pontos: [point] } };
+  });
+  const { text } = await agent.generate('synthetic');
+  assert.ok(text.includes(source));
+  assert.equal(generations, 1);
+  assert.equal(getEventListeners(retrievalSignal, 'abort').length, 0);
+});
+
+test('cancellation before embedding dispatch lets H11 settle the started attempt', { timeout: 5000 }, async () => {
+  const checking = gate();
+  const blocked = gate();
+  const settled = gate();
+  const events: unknown[] = [];
+  const day = new Date().toISOString().slice(0, 10);
+  let reservation: unknown;
+  // Exercise the real query embedding and ledger code with a blocked SQL dispatch check.
+  async function query<Row>(sql: string, values: unknown[] = []) {
+    const rows: unknown[] = [];
+    if (sql.includes('WITH period')) {
+      rows.push({ utc_day: day, daily_tokens: '0', monthly_tokens: '0', evaluation_tokens: '0' });
+    } else if (sql.includes('INSERT INTO rag.embedding_reservation')) {
+      reservation = { utc_day: day, reserved_tokens: values[6], batch_plan: JSON.parse(String(values[8])) };
+    } else if (sql.includes('SELECT batch_plan') && reservation) {
+      rows.push(reservation);
+    } else if (sql.includes('INSERT INTO rag.embedding_attempt')) {
+      rows.push({ attempt_id: 'synthetic' });
+      events.push('started');
+    } else if (sql.includes('AS in_period')) {
+      checking.release();
+      await blocked.wait;
+      rows.push({ open: true, in_period: true });
+    } else if (sql.includes('UPDATE rag.embedding_attempt')) {
+      events.push([values[1], values[3]]);
+      rows.push({ job_id: 'synthetic' });
+    } else if (sql.includes('SET closed_at')) {
+      events.push('closed');
+    } else if (sql.includes("stage='settled'")) {
+      events.push(['settled', values[1], values[2]]);
+    } else if (sql === 'COMMIT' && events.includes('closed')) {
+      events.push('committed');
+      settled.release();
+    }
+    return { rows: rows as Row[], rowCount: rows.length };
+  }
+  const pool: Pool = { query, async connect() { return { query, release() {} }; }, async end() {} };
+  const caller = new AbortController();
+  const agent = createRagAgent(async (request, signal) => {
+    await embedRetrievalQuery(pool, {
+      spaceId, dimension: 1536, maxInputsPerCall: 1, maxInputTokens: 4000,
+      async embed() { events.push('embedding'); throw new Error(); },
+    }, request.query, signal);
+    return { spaceId, status: 'ok', results: [hit(3, 1)] };
+  }, () => async () => { events.push('generation'); throw new Error(); });
+  const model = await agent.getModel();
+  assert.equal(model.specificationVersion, 'v2');
+  const pending = Promise.resolve(model.doStream({ prompt: syntheticPrompt, abortSignal: caller.signal }));
+  await checking.wait;
+  caller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(events, ['started']);
+  blocked.release();
+  await settled.wait;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, [
+    'started', ['unknown', 'EMBED_ABORTED'], 'closed', ['settled', 'failed', 'EMBED_ABORTED'], 'committed',
+  ]);
 });

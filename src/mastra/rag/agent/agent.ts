@@ -43,6 +43,22 @@ type EvidenceDiagnostic = Omit<Selection, 'outcome'> & {
 };
 type ReportEvidence = (diagnostic: EvidenceDiagnostic) => void;
 
+// Stop waiting without cancelling SQL already in flight or interrupting H11 settlement.
+// Promise.race also observes a late rejection from the retrieval.
+async function waitForRetrieval(retrieve: RetrieveForAgent, request: RetrievalRequest, signal: AbortSignal) {
+  signal.throwIfAborted();
+  let onAbort: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([retrieve(request, signal), aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort!);
+  }
+}
+
 function createRagModel(
   retrieve: RetrieveForAgent,
   generation: typeof loadGeneration,
@@ -68,8 +84,8 @@ function createRagModel(
       }
 
       diagnostic.outcome = 'retrieval_failed';
+      const response = await waitForRetrieval(retrieve, request, signal);
       signal.throwIfAborted();
-      const response = await retrieve(request, signal);
       if (response.graph) diagnostic.graph = response.graph;
       const { trechos, byId, retrieval } = prepareEvidence(response.results.slice(0, topK));
       diagnostic.retrieval = retrieval;
