@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { assertDirectOpenAITransport } from '../embeddings/openai.ts';
 import { postOpenAI } from '../openai-transport.ts';
 
@@ -15,30 +16,32 @@ export type EvidenceInput = {
 };
 
 export type GenerationUsage = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
-export type GenerateEvidence = (input: EvidenceInput, signal: AbortSignal) =>
-  Promise<{ output: unknown; usage?: GenerationUsage }>;
+type Failure = 'configuration' | 'authentication' | 'rate_limit' | 'model_unavailable' |
+  'provider_error' | 'network' | 'timeout' | 'truncated' | 'invalid_response' | 'cancelled';
 
-const CHAT_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
-const EVIDENCE_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['pontos'],
-  properties: {
-    pontos: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['ponto', 'passagens', 'lacuna'],
-        properties: {
-          ponto: { type: 'string' },
-          lacuna: { type: 'boolean' },
-          passagens: { type: 'array', items: { type: 'integer' } },
-        },
-      },
-    },
-  },
+export type GenerationAttempt = {
+  provider: 'openrouter' | 'openai';
+  model: string;
+  fallback: boolean;
+  fallbackReason?: Failure;
+  failure?: Failure;
+  usage?: GenerationUsage;
 };
+export type GenerateEvidence = (
+  input: EvidenceInput, signal: AbortSignal, report?: (attempt: GenerationAttempt) => void,
+) => Promise<{ output: unknown; usage?: GenerationUsage }>;
+
+const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+const FALLBACK_MODEL = 'gpt-4.1-mini';
+const FUNCTION_NAME = 'rag_evidence';
+const evidence = z.strictObject({
+  pontos: z.array(z.strictObject({
+    ponto: z.string().trim().min(1),
+    lacuna: z.boolean(),
+    passagens: z.array(z.int()),
+  })),
+});
+const { $schema, ...EVIDENCE_SCHEMA } = z.toJSONSchema(evidence);
 
 function reportedUsage(usage: unknown): GenerationUsage | undefined {
   if (!usage || typeof usage !== 'object') return;
@@ -53,44 +56,123 @@ function reportedUsage(usage: unknown): GenerationUsage | undefined {
   return { inputTokens, outputTokens, totalTokens };
 }
 
-export function loadGeneration(environment = process.env): GenerateEvidence | undefined {
-  const model = 'gpt-4.1-mini';
-  const key = environment.OPENAI_API_KEY;
-  if (environment.RAG_GENERATION_ENABLED !== 'true' || environment.RAG_GENERATION_MODEL !== `openai/${model}` ||
-      !key || !/^[!-~]+$/.test(key)) return;
-  assertDirectOpenAITransport();
+function httpFailure(status: number): Failure {
+  if (status === 429) return 'rate_limit';
+  if (status === 401 || status === 403) return 'authentication';
+  if (status === 404 || status === 503) return 'model_unavailable';
+  if (status === 408 || status === 504) return 'timeout';
+  return 'provider_error';
+}
 
-  return async (input, signal) => {
-    signal.throwIfAborted();
-    const response = await postOpenAI(CHAT_ENDPOINT, key, {
-      model,
-      store: false,
-      max_completion_tokens: MAX_COMPLETION_TOKENS,
+function validKey(value?: string): value is string {
+  return !!value && /^[!-~]+$/.test(value);
+}
+
+function validRouterModel(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 160 && /^[\w.-]+\/[\w.:-]+$/.test(value);
+}
+
+async function requestEvidence(
+  input: EvidenceInput, signal: AbortSignal, attempt: GenerationAttempt, key: string,
+) {
+  const router = attempt.provider === 'openrouter';
+  const endpoint = router ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions';
+  const timeout = AbortSignal.timeout(25_000);
+  const dispatch = AbortSignal.any([signal, timeout]);
+  try {
+    const response = await postOpenAI(endpoint, key, {
+      model: attempt.model,
       messages: [
         { role: 'system', content: GENERATION_INSTRUCTIONS },
         { role: 'user', content: JSON.stringify(input) },
       ],
-      response_format: {
-        type: 'json_schema',
-        json_schema: { name: 'rag_evidence', strict: true, schema: EVIDENCE_SCHEMA },
-      },
-    }, AbortSignal.any([signal, AbortSignal.timeout(25_000)]));
+      ...(router ? {
+        provider: { allow_fallbacks: false },
+        max_tokens: MAX_COMPLETION_TOKENS,
+        tools: [{ type: 'function', function: { name: FUNCTION_NAME, parameters: EVIDENCE_SCHEMA } }],
+        tool_choice: { type: 'function', function: { name: FUNCTION_NAME } },
+      } : {
+        store: false,
+        max_completion_tokens: MAX_COMPLETION_TOKENS,
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: FUNCTION_NAME, strict: true, schema: EVIDENCE_SCHEMA },
+        },
+      }),
+    }, dispatch);
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      throw new Error('RAG generation unavailable');
+      attempt.failure = httpFailure(response.status);
+      return;
     }
-    const { choices, usage: providerUsage } = await response.json();
-    const usage = reportedUsage(providerUsage);
-    const choice = Array.isArray(choices) && choices.length === 1 ? choices[0] : undefined;
-    if (typeof choice?.message?.refusal === 'string' && choice.message.refusal) {
-      return { output: { pontos: [] }, usage };
+    const body = await response.json();
+    dispatch.throwIfAborted();
+    attempt.usage = reportedUsage(body?.usage);
+    const model = body?.model;
+    if (router ? validRouterModel(model) : typeof model === 'string' && /^gpt-4\.1-mini(-\d{4}-\d{2}-\d{2})?$/.test(model)) {
+      attempt.model = model;
     }
-    if (choice?.finish_reason !== 'stop' || typeof choice.message?.content !== 'string' ||
-        choice.message.content.length > 4_096) return { output: undefined, usage };
-    try {
-      return { output: JSON.parse(choice.message.content) as unknown, usage };
-    } catch {
-      return { output: undefined, usage };
+    const choice = Array.isArray(body?.choices) && body.choices.length === 1 ? body.choices[0] : undefined;
+    if (body?.error || choice?.error) {
+      attempt.failure = 'provider_error';
+      return;
     }
+    const message = choice?.message;
+    if (choice?.finish_reason === 'length') {
+      attempt.failure = 'truncated';
+      return;
+    }
+    if (choice?.finish_reason === 'stop' && typeof message?.refusal === 'string' && message.refusal) {
+      return { pontos: [] };
+    }
+    // The tool is a wire format only. Never execute it or send a tool result.
+    const calls = message?.tool_calls;
+    const call = Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
+    const raw = router
+      ? choice?.finish_reason === 'tool_calls' && call?.type === 'function' &&
+        call.function?.name === FUNCTION_NAME && call.function.arguments
+      : choice?.finish_reason === 'stop' && message?.content;
+    if (typeof raw === 'string' && raw.length <= 4_096) {
+      const parsed = evidence.safeParse(JSON.parse(raw));
+      if (parsed.success) return parsed.data;
+    }
+    attempt.failure = 'invalid_response';
+  } catch (error) {
+    attempt.failure = signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout'
+      : error instanceof SyntaxError ? 'invalid_response' : 'network';
+  }
+}
+
+export function loadGeneration(environment = process.env): GenerateEvidence | undefined {
+  if (environment.RAG_GENERATION_ENABLED !== 'true') return;
+  const model = environment.RAG_GENERATION_MODEL ?? DEFAULT_MODEL;
+  const primaryKey = environment.OPENROUTER_API_KEY;
+  const fallbackKey = environment.RAG_GENERATION_FALLBACK_ENABLED === 'true' ? environment.OPENAI_API_KEY : undefined;
+  const configured = validRouterModel(model) && validKey(primaryKey);
+  if (!configured && !validKey(fallbackKey)) return;
+  assertDirectOpenAITransport();
+
+  return async (input, signal, report) => {
+    signal.throwIfAborted();
+    const primary: GenerationAttempt = {
+      provider: 'openrouter', model: validRouterModel(model) ? model : 'invalid', fallback: false,
+    };
+    let output: z.infer<typeof evidence> | undefined;
+    if (configured) output = await requestEvidence(input, signal, primary, primaryKey);
+    else primary.failure = 'configuration';
+    report?.(primary);
+    signal.throwIfAborted();
+    if (output) return { output, usage: primary.usage };
+
+    if (validKey(fallbackKey)) {
+      const fallback: GenerationAttempt = {
+        provider: 'openai', model: FALLBACK_MODEL, fallback: true, fallbackReason: primary.failure,
+      };
+      output = await requestEvidence(input, signal, fallback, fallbackKey);
+      report?.(fallback);
+      signal.throwIfAborted();
+      if (output) return { output, usage: fallback.usage };
+    }
+    throw new Error('RAG generation unavailable');
   };
 }

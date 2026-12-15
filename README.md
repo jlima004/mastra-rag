@@ -58,7 +58,8 @@ A aplicação web e o motor de IA são serviços independentes.
 flowchart TD
     U[Usuário] --> W[Next.js · Lastro LGPD]
     W --> B[API autenticada · Mastra Cloud]
-    B --> M[OpenAI · embeddings e geração]
+    B --> M[OpenRouter · embeddings e geração]
+    B -.-> O[OpenAI direta · alternativa configurável]
     B --> D[Supabase · PostgreSQL e pgvector]
     B --> T[Turso · armazenamento do runtime]
     S[Mastra Studio · operador] --> B
@@ -74,7 +75,7 @@ flowchart TD
 | Recuperação | RAG vetorial, GraphRAG, Mastra PgVector |
 | Banco documental | Supabase, PostgreSQL 17, pgvector |
 | Armazenamento do runtime | Turso / libSQL |
-| Modelos | OpenAI `text-embedding-3-small` e `gpt-4.1-mini` |
+| Modelos | Nemotron 3 Ultra, `gpt-4.1-mini` e `text-embedding-3-small` |
 | Testes e integração contínua | Node Test Runner, Playwright, GitHub Actions |
 | Hospedagem | Coolify (frontend) e Mastra Cloud (backend) |
 
@@ -87,7 +88,7 @@ flowchart TD
 5. O modelo seleciona referências entre os candidatos; o servidor verifica e renderiza as passagens originais com suas citações.
 6. O texto é encaminhado à interface, preservando os avisos emitidos pelo agente.
 
-A configuração do MVP utiliza o perfil S512, embeddings de 1.536 dimensões, até 18 candidatos finais, oito passagens distintas por resposta e limite de 768 tokens de saída. Cada turno realiza uma chamada de embedding e até uma de geração, sem retries automáticos da aplicação. O consumo de embeddings é controlado por reservas e tentativas registradas em ledger.
+A configuração do MVP utiliza o perfil S512, embeddings de 1.536 dimensões, até 18 candidatos finais, oito passagens distintas por resposta e limite de 768 tokens de saída por tentativa. Cada consulta realiza no máximo um embedding e uma tentativa de geração por provedor, sem retries. O consumo de embeddings é controlado por reservas e tentativas registradas em ledger.
 
 ### Ingestão documental
 
@@ -142,7 +143,7 @@ npm run dev
 
 Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e entre com a chave do proprietário.
 
-O navegador nunca precisa receber o token do backend, uma chave da OpenAI ou as credenciais do Supabase. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
+O navegador nunca precisa receber o token do backend, as chaves dos provedores de IA ou as credenciais do Supabase. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
 
 ### Backend
 
@@ -158,9 +159,35 @@ Configure o arquivo `.env` antes de utilizar os recursos autenticados ou o banco
 
 A configuração inicial mantém os recursos pagos desabilitados. A conexão ao Supabase usa uma role dedicada, o pooler de sessão e TLS com verificação do servidor. Não use credenciais administrativas no runtime. Para preparar e operar o corpus, consulte o [runbook de ingestão](docs/rag/h11-ops-runbook.md) e a [documentação do GraphRAG](docs/rag/step-p-graphrag.md).
 
+### Provedores de IA
+
+Configure estas variáveis **somente no backend Mastra**. Mantenha as chaves fora do frontend e do Git.
+
+| Variável | Uso |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Credencial do OpenRouter para geração e embeddings. |
+| `RAG_GENERATION_ENABLED` | Somente `true` habilita a geração. O padrão é `false`. |
+| `RAG_GENERATION_MODEL` | Padrão `nvidia/nemotron-3-ultra-550b-a55b:free`. Para trocar, altere apenas esta variável para o ID de um modelo OpenRouter compatível com chamadas de função. |
+| `RAG_GENERATION_FALLBACK_ENABLED` | Somente `true` autoriza uma tentativa direta com `gpt-4.1-mini` em caso de falha técnica. O padrão é `false`. |
+| `OPENAI_API_KEY` | Necessária para o fallback de geração ou para embeddings diretos da OpenAI. |
+| `RAG_EMBEDDING_PROVIDER` | Aceita `openrouter` (padrão) ou `openai` para consultas e ingestão. |
+| `RAG_QUERY_EMBEDDINGS_ENABLED` | Habilita o embedding de consultas com `true`. O padrão é `false`. |
+
+Ao migrar, substitua o antigo `RAG_GENERATION_MODEL=openai/gpt-4.1-mini` pelo ID do Nemotron para selecionar a variante gratuita. Um valor explícito continua valendo como ID de modelo no OpenRouter e pode gerar cobrança.
+
+A geração envia a pergunta e as passagens a `https://openrouter.ai/api/v1/chat/completions`. O servidor lê os argumentos de uma única [chamada de função](https://openrouter.ai/docs/guides/features/tool-calling) declarativa, sem executar a função ou enviar uma segunda mensagem. A OpenAI direta usa Structured Outputs. Ambos os caminhos validam o mesmo esquema e os IDs antes de exibir trechos literais e fontes oficiais.
+
+O fallback reutiliza os mesmos candidatos em caso de limite de requisições, modelo indisponível, falha de configuração ou autenticação, erro de comunicação, timeout ou saída estruturada inválida ou truncada. Uma seleção válida, inclusive parcial, uma abstenção ou um cancelamento recebido pelo agente encerra a consulta sem fallback. O evento `RAG evidence selection` registra em `generationAttempts` provedor, modelo, uso informado, acionamento do fallback e códigos de falha, sem perguntas, trechos ou erros brutos.
+
+**O fallback pode gerar cobrança.** Uma falha de comunicação ou timeout não garante ausência de consumo no OpenRouter. O modelo gratuito de geração também não implica embeddings gratuitos.
+
+O [transporte de embeddings do OpenRouter](https://openrouter.ai/docs/api/api-reference/embeddings/submit-an-embedding-request) usa `https://openrouter.ai/api/v1/embeddings` com `openai/text-embedding-3-small`. O transporte direto usa `text-embedding-3-small`. Ambos mantêm 1.536 dimensões e o espaço `chunks_te3s_1536_v1`. A escolha ocorre antes do envio. Falhas de embedding não acionam outro provedor e o ledger H11 mantém a reserva para consumo ambíguo. O fallback de geração não resolve falhas na recuperação.
+
+**Validação pendente.** Antes de usar o OpenRouter com o corpus existente, uma execução autorizada deverá comparar os embeddings de consultas de controle, a similaridade e os resultados recuperados com a referência OpenAI, além de conferir o consumo no ledger. Os testes simulados verificam o contrato e não comprovam equivalência vetorial. Essa validação dispensa reingestão e reconstrução do grafo.
+
 ## Testes
 
-Os testes padrão usam provedores simulados e não exigem chamadas pagas à OpenAI.
+Os testes padrão usam provedores simulados e dispensam credenciais de IA.
 
 **Backend — na raiz:**
 

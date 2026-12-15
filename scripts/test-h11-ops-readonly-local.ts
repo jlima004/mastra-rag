@@ -18,6 +18,7 @@ import { RUNTIME_READONLY_PROBE_SQL } from '../src/mastra/storage/supabase-runti
 import { runH11Command } from './h11-ops.ts';
 import { BEGIN_H11_READONLY_SQL, VERIFY_H11_READONLY_SQL, type ReadonlyClientFactory } from './h11-ops-readonly.ts';
 
+process.env.RAG_EMBEDDING_PROVIDER = 'openai';
 delete process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_BASE_URL;
 

@@ -37,14 +37,14 @@ test('direct OpenAI transport contract', async t => {
     return reply(request);
   });
 
-  const { createOpenAIEmbeddingProvider, hasOpenAIEmbeddingCredential } = await import('./openai.ts');
+  const { createOpenAIEmbeddingProvider, hasEmbeddingCredential } = await import('./openai.ts');
   const disabled = createOpenAIEmbeddingProvider();
   const provider = createOpenAIEmbeddingProvider({ allowPaidCalls: true });
-  assert.equal(hasOpenAIEmbeddingCredential(), false);
+  assert.equal(hasEmbeddingCredential('openai'), false);
   await assert.rejects(provider.embed(['synthetic'], options), { code: 'EMBED_CREDENTIAL_UNAVAILABLE' });
   process.env.OPENAI_API_KEY = KEY;
   process.env.OPENAI_BASE_URL = 'https://must-not-be-used.invalid';
-  assert.equal(hasOpenAIEmbeddingCredential(), true);
+  assert.equal(hasEmbeddingCredential('openai'), true);
   await assert.rejects(disabled.embed(['synthetic'], options), { code: 'EMBED_PAID_NOT_AUTHORIZED' });
   await assert.rejects(provider.embed([' input'.repeat(513)], options), { code: 'EMBED_INVALID_INPUT' });
   await assert.rejects(provider.embed(['a'], { ...options, signal: AbortSignal.abort() }), { code: 'EMBED_ABORTED' });
@@ -192,4 +192,61 @@ test('native fetch sends the non-replayable request once on 421 and refuses redi
   });
   await assert.rejects(provider.embed(['fixture'], options), { code: 'EMBED_TRANSPORT_CONFIG_INVALID' });
   assert.deepEqual(hits, ['/embeddings', '/embeddings']);
+});
+
+test('configured transport binds endpoint, model and credential without redispatch on ambiguous failure', async t => {
+  const { createEmbeddingProvider, embeddingConfig } = await import('./openai.ts');
+  const { configuredH11Provider } = await import('../ingestion/h11.ts');
+  const previous = process.env;
+  process.env = { ...previous, OPENAI_API_KEY: KEY };
+  delete process.env.RAG_EMBEDDING_PROVIDER;
+  delete process.env.OPENROUTER_API_KEY;
+  t.after(() => { process.env = previous; });
+  let response = () => Response.json({ ...payload(), model: 'openai/' + MODEL });
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _request: RequestInit) => response());
+  const h11 = configuredH11Provider();
+  assert.equal(h11.config?.provider, 'openrouter');
+  assert.equal(h11.hasCredential(), false);
+  const query = createEmbeddingProvider({ allowPaidCalls: true });
+  await assert.rejects(query.embed(['query'], { signal, purpose: 'query' }), { code: 'EMBED_CREDENTIAL_UNAVAILABLE' });
+  process.env.OPENROUTER_API_KEY = 'router-private';
+  assert.equal(h11.hasCredential(), true);
+  await assert.rejects(h11.planning.embed(['document'], options), { code: 'EMBED_PAID_NOT_AUTHORIZED' });
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const purpose of ['query', 'document'] as const) {
+    const provider = purpose === 'query' ? query : h11.forExecution();
+    assert.equal(provider.spaceId, 'chunks_te3s_1536_v1');
+    const result = await provider.embed([purpose], { signal, purpose });
+    assert.deepEqual(result, { vectors: [vector], usage: { tokens: 3 } });
+    const [url, request] = fetch.mock.calls.at(-1)!.arguments;
+    assert.ok(request);
+    assert.equal(url, 'https://openrouter.ai/api/v1/embeddings');
+    assert.equal(request.redirect, 'error');
+    assert.equal(new Headers(request.headers).get('authorization'), 'Bearer router-private');
+    assert.deepEqual(await new Response(request.body).json(), {
+      input: [purpose], model: 'openai/' + MODEL, dimensions: 1536, encoding_format: 'float',
+      provider: { allow_fallbacks: false },
+    });
+  }
+  response = () => { throw new Error('private'); };
+  await assert.rejects(query.embed(['query'], { signal, purpose: 'query' }), {
+    code: 'EMBED_PROVIDER_FAILURE', reportedTokens: null,
+  });
+  assert.equal(fetch.mock.callCount(), 3);
+  response = () => Response.json({ ...payload(), model: 'other' });
+  await assert.rejects(h11.forExecution().embed(['document'], options), {
+    code: 'EMBED_PROVIDER_FAILURE', reportedTokens: 3,
+  });
+  assert.equal(fetch.mock.callCount(), 4);
+  process.env.RAG_EMBEDDING_PROVIDER = 'openai';
+  response = () => Response.json(payload());
+  await createEmbeddingProvider({ allowPaidCalls: true }).embed(['query'], { signal, purpose: 'query' });
+  const [url, request] = fetch.mock.calls.at(-1)!.arguments;
+  assert.ok(request);
+  assert.equal(url, URL);
+  assert.equal(new Headers(request.headers).get('authorization'), 'Bearer ' + KEY);
+  for (const invalid of ['', 'other', 'OpenAI']) {
+    assert.throws(() => embeddingConfig(invalid), { code: 'EMBED_TRANSPORT_CONFIG_INVALID' });
+  }
+  assert.equal(fetch.mock.callCount(), 5);
 });

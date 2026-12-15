@@ -1,6 +1,17 @@
 # H11-OPS — Ingestão vetorial controlada
 
-A CLI usa o catálogo E2, o perfil S512 e o endpoint fixo `POST https://api.openai.com/v1/embeddings` com `text-embedding-3-small`, 1536 dimensões e até 128 entradas. O limite para uma nova ingestão é de uma chamada por resolução ANPD e duas para a LGPD, com uma tentativa por lote e zero retries automáticos. O responsável deve aprovar separadamente a credencial, a ativação e a execução.
+A CLI usa o catálogo E2, o perfil S512 e `text-embedding-3-small` com 1536 dimensões e até 128 entradas. O limite para uma nova ingestão é de uma chamada por resolução ANPD e duas para a LGPD, com uma tentativa por lote e zero retries automáticos. O responsável deve aprovar separadamente a credencial, a ativação e a execução.
+
+## Transporte de embeddings
+
+Defina `RAG_EMBEDDING_PROVIDER` na sessão do operador antes do preflight e confira o provedor, modelo e endpoint retornados. Mantenha a mesma configuração até o postflight. A CLI recusa confirmação de outro provedor. Não há fallback de embeddings.
+
+| Transporte | Credencial privada | Confirmação paga |
+| --- | --- | --- |
+| `openrouter` (padrão) | `OPENROUTER_API_KEY` | `--confirm-paid-openrouter` |
+| `openai` | `OPENAI_API_KEY` | `--confirm-paid-openai` |
+
+Os exemplos de execução e os controles de projeto abaixo exigem `RAG_EMBEDDING_PROVIDER=openai`. Para usar o OpenRouter, valide primeiro a compatibilidade com o corpus em uma operação autorizada, confira preço e limites na conta correspondente e faça a reconciliação nesse provedor. As estimativas H11 continuam usando a referência histórica da OpenAI.
 
 ## Projeto OpenAI e credencial
 

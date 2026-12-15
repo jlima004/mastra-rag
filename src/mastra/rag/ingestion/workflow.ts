@@ -8,7 +8,7 @@ import type { Pool } from './database.ts';
 import { snapshotDirectory } from './documents.ts';
 import { OpsError } from './errors.ts';
 import {
-  approvedSnapshot, executeApprovedIngestion, ingestionFailureCode, openAIH11Provider, prepareApprovedPlan,
+  approvedSnapshot, executeApprovedIngestion, ingestionFailureCode, configuredH11Provider, prepareApprovedPlan,
   previewSnapshot, readPreflight, withReadOnlyCatalog, type H11Provider,
 } from './h11.ts';
 
@@ -59,7 +59,7 @@ export function isDocumentOperator(context: RequestContext): boolean {
 }
 
 export function createDocumentIngestionWorkflow(deps: DocumentIngestionDependencies) {
-  const provider = deps.provider ?? openAIH11Provider;
+  const provider = deps.provider ?? configuredH11Provider();
   type Run = { id: string; request: z.infer<typeof requestSchema>; input?: ValidatedIngestionInput };
   // OnStart runs only for a fresh run. The raw document remains in memory
   // and this per-request authorization cannot be restored from a run snapshot.

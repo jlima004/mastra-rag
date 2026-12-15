@@ -33,6 +33,7 @@ const environment = {
 };
 
 // The test runner isolates this file in its own process.
+process.env.RAG_EMBEDDING_PROVIDER = 'openai';
 delete process.env.OPENAI_API_KEY;
 
 const command = [
@@ -436,4 +437,24 @@ test('SIGTERM closes the CLI connection during a stalled transaction and emits n
   } finally {
     clearTimeout(fallback);
   }
+});
+
+test('H11 binds paid confirmation and read-only preflight to the selected provider', async t => {
+  const previous = process.env;
+  process.env = { ...previous, RAG_EMBEDDING_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'router-private' };
+  t.after(() => { process.env = previous; });
+  const routerCommand = [...command];
+  routerCommand[3] = '--confirm-paid-openrouter';
+  assert.throws(() => parseH11Command(command), /H11_COMMAND_INVALID/);
+  assert.equal(parseH11Command(routerCommand).kind, 'execute');
+  const result = await runH11Command(['preflight'], {
+    environment, createVectorStore: forbidVectorStore, createClient: () => dedicatedClient().client,
+  });
+  assert.ok('provider' in result);
+  assert.equal(result.provider?.provider, 'openrouter');
+  assert.equal(result.provider?.model, 'openai/text-embedding-3-small');
+  assert.equal(result.credentialPresent, true);
+  assert.doesNotMatch(JSON.stringify(result), /router-private/);
+  process.env.RAG_EMBEDDING_PROVIDER = 'openai';
+  assert.throws(() => parseH11Command(routerCommand), /H11_COMMAND_INVALID/);
 });
