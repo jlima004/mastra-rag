@@ -14,6 +14,11 @@ O projeto combina RAG (Retrieval-Augmented Generation), um grafo de conhecimento
 
 [Versão mobile](docs/web/celular.png) · [Tema escuro](docs/web/escuro.png) · [Exemplo de resposta com evidências](docs/web/resposta.png)
 
+| Acesso ao Lastro LGPD | Tema claro | Tema escuro |
+| --- | --- | --- |
+| Desktop | [Ver login](docs/web/login-1440-light.png) | [Ver login](docs/web/login-1440-dark.png) |
+| Celular | [Ver login](docs/web/login-390-light.png) | [Ver login](docs/web/login-390-dark.png) |
+
 As capturas demonstram a interface com dados simulados. O frontend está hospedado no Coolify e integrado à arquitetura do backend Mastra Cloud. O Step T permite a entrada de qualquer conta Google pelo Supabase Auth após a configuração descrita abaixo.
 
 ## O que a aplicação faz
@@ -143,11 +148,13 @@ Configure `apps/web/.env.local` de forma privada:
 npm run dev
 ```
 
-Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e selecione **Continuar com Google** após configurar o OAuth.
+Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e selecione **Continuar com o Google** após configurar o OAuth.
 
 O servidor mantém o token do backend e as chaves de IA fora do navegador. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
 
 ### Step T — Google e Supabase Auth
+
+O botão segue as [diretrizes de marca do Google](https://developers.google.com/identity/branding-guidelines). O ícone vem do SVG oficial para Android e Web, com a área de exibição limitada ao “G”. A página serve localmente o ícone e o subconjunto de Google Sans Medium usado no botão ([licença](apps/web/public/google/OFL.txt)). O clique abre `/auth/google`.
 
 1. No Google Cloud, configure a tela de consentimento com público **Externo** e os escopos básicos `openid`, email e perfil. Crie um cliente OAuth do tipo **Aplicativo da Web**. Cadastre a origem pública do Lastro em origens JavaScript e copie a URI de retorno exibida pelo provedor Google no Supabase para as URIs de redirecionamento autorizadas (normalmente `https://<ref>.supabase.co/auth/v1/callback`). Publique o aplicativo para permitir contas além dos usuários de teste.
 2. Em **Authentication → Providers** do projeto Supabase existente, habilite Google com o Client ID e o Client Secret. Guarde o segredo somente no Supabase. Permita novos cadastros e configure Google como único método de entrada do Lastro. Confira os demais usos do projeto antes de alterar provedores compartilhados.

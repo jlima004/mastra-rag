@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
@@ -37,39 +36,6 @@ function post(path: string, data: object, signal?: AbortSignal) {
   });
 }
 
-export function Login({ error }: { error: boolean }) {
-  const [dark, setDark] = useState(false);
-  useEffect(
-    () =>
-      setDark(
-        localStorage.theme === "dark" ||
-          (!localStorage.theme &&
-            matchMedia("(prefers-color-scheme: dark)").matches),
-      ),
-    [],
-  );
-  return (
-    <main className={dark ? "dark" : ""}>
-      <section className="hero hero--collage login" data-enter="">
-        <div className="wrap">
-          <Brand />
-          <Brasilia />
-          <h1 data-enter-whole="">Pesquisa sobre a LGPD</h1>
-          <p className="hero__lead">Consulte a lei e as resoluções da ANPD.</p>
-          <button
-            className="btn btn--primary"
-            onClick={() => location.assign("/auth/google")}
-          >
-            Continuar com Google <ArrowRight size={18} />
-          </button>
-          {error && (
-            <p role="alert">Não foi possível entrar. Tente novamente.</p>
-          )}
-        </div>
-      </section>
-    </main>
-  );
-}
 type Doc = { title: string; url?: string };
 function useCatalog() {
   const [docs, setDocs] = useState<Doc[] | null>();
