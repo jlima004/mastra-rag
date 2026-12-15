@@ -1,50 +1,21 @@
-import { createHmac, timingSafeEqual, createHash } from "node:crypto";
+import type { CookieMethodsServer } from "@supabase/ssr";
 import { cookies } from "next/headers";
-
-const cookie = "rag-session";
-function key() {
-  const secret = process.env.WEB_ACCESS_KEY;
-  return secret &&
-    secret.length >= 32 &&
-    secret !== process.env.RAG_SERVER_API_TOKEN
-    ? secret
-    : undefined;
-}
-function same(a: string, b: string) {
-  const hash = (s: string) => createHash("sha256").update(s).digest();
-  return timingSafeEqual(hash(a), hash(b));
-}
-function sign(secret: string, expiry: string) {
-  return createHmac("sha256", secret).update(expiry).digest("hex");
+import { authClient, identity } from "./auth";
+async function cookieStore(): Promise<CookieMethodsServer> {
+  const jar = await cookies();
+  return {
+    getAll: () => jar.getAll(),
+    setAll(changes) {
+      for (const { name, value, options } of changes)
+        jar.set(name, value, options);
+    },
+  };
 }
 export async function authenticated() {
-  const secret = key();
-  const [expiry, signature] =
-    (await cookies()).get(cookie)?.value.split(".") ?? [];
-  return !!(
-    secret &&
-    signature &&
-    Number(expiry) > Date.now() &&
-    same(sign(secret, expiry), signature)
-  );
+  return identity(await cookieStore());
 }
-export async function session(password: unknown) {
-  const jar = await cookies();
-  if (password === null) {
-    jar.delete(cookie);
-    return true;
-  }
-  const secret = key();
-  if (!secret || typeof password !== "string" || !same(password, secret))
-    return false;
-  const expiry = String(Date.now() + 8 * 3600_000);
-  jar.set(cookie, expiry + "." + sign(secret, expiry), {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-  });
-  return true;
+export async function auth() {
+  return authClient(await cookieStore());
 }
 export const failure = (status: number) =>
   new Response(null, { status, headers: { "Cache-Control": "no-store" } });
@@ -110,4 +81,11 @@ export async function backend(signal: AbortSignal, question?: string) {
       ]),
     },
   );
+}
+
+export function redirectLogin(location: string) {
+  return new Response(null, {
+    status: 303,
+    headers: { Location: location, "Cache-Control": "no-store" },
+  });
 }

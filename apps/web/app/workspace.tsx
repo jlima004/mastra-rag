@@ -8,12 +8,8 @@ import {
   Building2,
   ChevronDown,
   CircleHelp,
-  Eye,
-  EyeOff,
   FileCheck2,
   Fingerprint,
-  KeyRound,
-  LockKeyhole,
   LogOut,
   Menu,
   Moon,
@@ -41,73 +37,34 @@ function post(path: string, data: object, signal?: AbortSignal) {
   });
 }
 
-export function Login() {
-  const [error, setError] = useState("");
-  const [visible, setVisible] = useState(false);
-  const [pending, setPending] = useState(false);
+export function Login({ error }: { error: boolean }) {
+  const [dark, setDark] = useState(false);
+  useEffect(
+    () =>
+      setDark(
+        localStorage.theme === "dark" ||
+          (!localStorage.theme &&
+            matchMedia("(prefers-color-scheme: dark)").matches),
+      ),
+    [],
+  );
   return (
-    <main>
+    <main className={dark ? "dark" : ""}>
       <section className="hero hero--collage login" data-enter="">
         <div className="wrap">
           <Brand />
           <Brasilia />
-          <h1 data-enter-whole="">Acesso privado</h1>
-          <p className="hero__lead">Consulte a LGPD e as resoluções da ANPD.</p>
-          <form
-            method="post"
-            action="/api/session"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (pending) return;
-              setError("");
-              setPending(true);
-              const password = new FormData(e.currentTarget).get("password");
-              try {
-                const res = await post("session", { password });
-                if (res.ok) {
-                  location.reload();
-                  return;
-                }
-                setError(
-                  res.status === 401
-                    ? "Verifique sua chave de acesso."
-                    : "Serviço indisponível. Tente mais tarde.",
-                );
-              } catch {
-                setError("Serviço indisponível. Tente mais tarde.");
-              }
-              setPending(false);
-            }}
+          <h1 data-enter-whole="">Pesquisa sobre a LGPD</h1>
+          <p className="hero__lead">Consulte a lei e as resoluções da ANPD.</p>
+          <button
+            className="btn btn--primary"
+            onClick={() => location.assign("/auth/google")}
           >
-            <label htmlFor="key">Chave de acesso</label>
-            <div className="key-field">
-              <KeyRound size={18} />
-              <input
-                id="key"
-                name="password"
-                type={visible ? "text" : "password"}
-                required
-                autoComplete="current-password"
-                aria-invalid={!!error}
-                aria-describedby="access-error"
-              />
-              <button
-                type="button"
-                className="icon"
-                onClick={() => setVisible(!visible)}
-                aria-label={visible ? "Ocultar chave" : "Mostrar chave"}
-              >
-                {visible ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-            <div role="alert" id="access-error">
-              {error}
-            </div>
-            <button className="btn btn--primary" disabled={pending}>
-              {pending ? "Entrando…" : "Entrar"} <ArrowRight size={18} />
-            </button>
-          </form>
-          <small>Conhecimento com fundamento.</small>
+            Continuar com Google <ArrowRight size={18} />
+          </button>
+          {error && (
+            <p role="alert">Não foi possível entrar. Tente novamente.</p>
+          )}
         </div>
       </section>
     </main>
@@ -227,7 +184,7 @@ function Suggestions({ choose }: { choose: (q: string) => void }) {
 
 type Overlay = "menu" | "help" | "sources";
 type Turn = { question: string; text: string; error?: string };
-export function Workspace() {
+export function Workspace({ email }: { email: string }) {
   const docs = useCatalog();
   const [dark, setDark] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -311,7 +268,7 @@ export function Workspace() {
   }
   async function logout() {
     try {
-      if ((await post("session", { password: null })).ok) {
+      if ((await post("logout", {})).ok) {
         location.reload();
         return;
       }
@@ -351,6 +308,7 @@ export function Workspace() {
         <Catalog docs={docs} />
       </div>
       <div className="side-foot">
+        <span className="mobile session-email">{email}</span>
         <button onClick={() => setOverlay("help")}>
           <CircleHelp size={18} />
           Como funciona
@@ -402,8 +360,8 @@ export function Workspace() {
                   <Brand />
                 </div>
                 <span className="access">
-                  <LockKeyhole size={15} />
-                  Acesso privado
+                  <UserRoundCheck size={15} />
+                  <span>{email}</span>
                 </span>
                 <button
                   className="icon theme"

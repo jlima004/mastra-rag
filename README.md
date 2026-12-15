@@ -14,7 +14,7 @@ O projeto combina RAG (Retrieval-Augmented Generation), um grafo de conhecimento
 
 [Versão mobile](docs/web/celular.png) · [Tema escuro](docs/web/escuro.png) · [Exemplo de resposta com evidências](docs/web/resposta.png)
 
-As capturas demonstram a interface com dados simulados. O frontend está hospedado no Coolify e integrado à arquitetura do backend Mastra Cloud. O ambiente do MVP permanece de **acesso privado**, mediante chave de acesso.
+As capturas demonstram a interface com dados simulados. O frontend está hospedado no Coolify e integrado à arquitetura do backend Mastra Cloud. O Step T permite a entrada de qualquer conta Google pelo Supabase Auth após a configuração descrita abaixo.
 
 ## O que a aplicação faz
 
@@ -133,7 +133,9 @@ Configure `apps/web/.env.local` de forma privada:
 
 | Variável | Descrição |
 | --- | --- |
-| `WEB_ACCESS_KEY` | Chave de acesso exclusiva, com pelo menos 32 caracteres, distinta do token do backend. |
+| `WEB_ORIGIN` | Origem HTTPS pública do Lastro, sem caminho. Localmente use `http://127.0.0.1:3000`. |
+| `SUPABASE_URL` | URL do projeto Supabase existente, como `https://<ref>.supabase.co`. |
+| `SUPABASE_PUBLISHABLE_KEY` | Chave publicável `sb_publishable_...` do mesmo projeto. |
 | `MASTRA_ORIGIN` | Origem HTTPS do runtime Mastra, sem caminho ou credenciais. Para testes locais, a origem HTTP em 127.0.0.1 também é aceita. |
 | `RAG_SERVER_API_TOKEN` | Token de servidor configurado no backend Mastra. |
 
@@ -141,9 +143,19 @@ Configure `apps/web/.env.local` de forma privada:
 npm run dev
 ```
 
-Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e entre com a chave do proprietário.
+Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e selecione **Continuar com Google** após configurar o OAuth.
 
-O navegador nunca precisa receber o token do backend, as chaves dos provedores de IA ou as credenciais do Supabase. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
+O servidor mantém o token do backend e as chaves de IA fora do navegador. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
+
+### Step T — Google e Supabase Auth
+
+1. No Google Cloud, configure a tela de consentimento com público **Externo** e os escopos básicos `openid`, email e perfil. Crie um cliente OAuth do tipo **Aplicativo da Web**. Cadastre a origem pública do Lastro em origens JavaScript e copie a URI de retorno exibida pelo provedor Google no Supabase para as URIs de redirecionamento autorizadas (normalmente `https://<ref>.supabase.co/auth/v1/callback`). Publique o aplicativo para permitir contas além dos usuários de teste.
+2. Em **Authentication → Providers** do projeto Supabase existente, habilite Google com o Client ID e o Client Secret. Guarde o segredo somente no Supabase. Permita novos cadastros e configure Google como único método de entrada do Lastro. Confira os demais usos do projeto antes de alterar provedores compartilhados.
+3. Em **Authentication → URL Configuration**, configure Site URL com a origem pública e autorize exatamente `https://<domínio-do-lastro>/auth/callback`. Para desenvolvimento, inclua apenas se necessário `http://127.0.0.1:3000/auth/callback`. Não use curingas. O servidor deriva o retorno de `WEB_ORIGIN` e ignora destinos enviados pelo navegador.
+4. No Coolify, configure as cinco variáveis acima no runtime do frontend. Mantenha as duas variáveis do Mastra. Não use prefixos `NEXT_PUBLIC_`, chaves secretas ou `service_role` do Supabase. Desative cache compartilhado das páginas e rotas de autenticação. Após migrar, remova `WEB_ACCESS_KEY` do Coolify e dos ambientes locais. O cookie `rag-session` perdeu efeito e todos devem entrar de novo.
+5. Para validar sem consultar modelos, entre com Google, confira o e-mail e o catálogo, recarregue a página e saia. Confirme que `/api/documents` devolve 401 após sair. Qualquer conta Google aceita pode usar o orçamento compartilhado de consultas.
+
+Referências oficiais de [Google no Supabase](https://supabase.com/docs/guides/auth/social-login/auth-google) e [SSR com Next.js](https://supabase.com/docs/guides/auth/server-side/nextjs).
 
 ### Backend
 
@@ -214,7 +226,7 @@ npx playwright install --with-deps --only-shell chromium
 npm test
 ```
 
-O Playwright inicia o frontend de produção local e um backend simulado. Os cenários verificam autenticação, catálogo, streaming, citações, interrupções, ausência de retries e navegação responsiva. O CI também inclui integrações com PostgreSQL 17 e pgvector em ambiente descartável.
+O Playwright inicia o frontend de produção local com Supabase Auth e Mastra simulados. Os cenários verificam autenticação, catálogo, streaming, citações, interrupções, ausência de retries e navegação responsiva. O CI também inclui integrações com PostgreSQL 17 e pgvector em ambiente descartável.
 
 ## Avaliação do motor de recuperação
 
@@ -239,9 +251,9 @@ Esses resultados são de uma amostra experimental pequena; **fidelidade literal 
 
 O frontend Next.js está hospedado em um projeto independente no Coolify, com o diretório base `/apps/web` e porta interna `3000`. A implantação utiliza a branch `master`, build Railpack e HTTPS. O backend Mastra Cloud continua associado à raiz do mesmo repositório.
 
-Para um ambiente de hospedagem equivalente, execute a instalação e o build em `apps/web`, iniciando o servidor em uma interface alcançável pelo proxy com `npx next start --hostname 0.0.0.0 --port 3000`. Configure as três variáveis do frontend somente no runtime. Os scripts de execução local usam loopback.
+Para um ambiente de hospedagem equivalente, execute a instalação e o build em `apps/web`, iniciando o servidor em uma interface alcançável pelo proxy com `npx next start --hostname 0.0.0.0 --port 3000`. Configure as cinco variáveis do frontend somente no runtime. Os scripts de execução local usam loopback.
 
-O acesso privado é validado no servidor por uma sessão com cookie assinado, HttpOnly, SameSite Strict e Secure em produção. O backend mantém autenticação própria. O endpoint público de saúde e a readiness autenticada permitem verificar disponibilidade sem disparar consultas pagas.
+O servidor usa OAuth com PKCE e cookies HttpOnly, SameSite Lax e Secure em HTTPS. O proxy da página, o chat e o catálogo validam a identidade com `getUser()` do Supabase Auth. Sair encerra a sessão local do Lastro. O backend mantém autenticação própria. O endpoint público de saúde e a readiness autenticada permitem verificar disponibilidade sem disparar consultas pagas.
 
 ## Documentação técnica
 
@@ -257,4 +269,4 @@ O acesso privado é validado no servidor por uma sessão com cookie assinado, Ht
 
 O Lastro LGPD é um projeto de portfólio voltado à engenharia de sistemas de IA fundamentados em documentos. Seu objetivo é tornar o conhecimento sobre proteção de dados mais acessível, rastreável e verificável.
 
-O MVP é experimental, de acesso privado e sem gestão multiusuário ou histórico persistente de conversas. Antes de uma disponibilização pública do produto, o acesso, a proteção de credenciais e as limitações da qualidade documental precisam ser reavaliados.
+O MVP é experimental e sem perfis próprios ou histórico persistente de conversas. Antes de uma disponibilização pública do produto, o acesso, a proteção de credenciais e as limitações da qualidade documental precisam ser reavaliados.

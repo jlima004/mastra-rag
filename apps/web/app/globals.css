@@ -57,7 +57,8 @@ main:has(.login) {
   font: 400 16px/1.5 var(--font-text);
   -webkit-font-smoothing: antialiased;
 }
-.shell.dark {
+.shell.dark,
+main.dark:has(.login) {
   color-scheme: dark;
   --ink: #edf1fe;
   --muted: #aeb8cf;
@@ -117,7 +118,6 @@ svg {
 .tools,
 .progress,
 .side-foot button,
-.key-field,
 .side-head,
 header {
   display: flex;
@@ -422,8 +422,7 @@ header {
   box-shadow: var(--shadow);
   transition: border-color 0.15s;
 }
-.composer:focus-within,
-.key-field:focus-within {
+.composer:focus-within {
   border-color: var(--accent);
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent),
@@ -648,37 +647,21 @@ figcaption a {
   margin-top: 20px;
   font-size: 38px;
 }
-.login form {
-  margin: 32px auto;
-  text-align: left;
-  max-width: 360px;
-}
-.login label,
-.login small {
-  font-size: 14px;
-  font-weight: 500;
-}
-.login small {
-  color: var(--muted);
-}
-.key-field {
-  padding: 2px 4px 2px 16px;
-  background: var(--surface);
-  border: 1px solid var(--stroke);
-  border-radius: 10px;
-  color: var(--muted);
-  margin: 8px 0;
-}
-.key-field input {
-  flex: 1;
-  min-width: 0;
-  color: var(--ink);
-  height: 42px;
+.access span,
+.session-email {
+  max-width: min(32vw, 300px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .login .btn {
-  width: 100%;
-  margin-top: 20px;
+  max-width: 320px;
+  margin: 32px auto 0;
   min-height: 48px;
+  width: 100%;
+}
+.login [role="alert"] {
+  margin-top: 16px;
 }
 dialog {
   margin: auto;
@@ -799,6 +782,13 @@ dialog::backdrop {
     min-height: 60px;
     justify-content: space-between;
     padding: 0 10px;
+  }
+  .session-email {
+    display: block;
+    max-width: 220px;
+    margin: 0 12px;
+    color: var(--muted);
+    font-size: 13px;
   }
   .access {
     display: none;
