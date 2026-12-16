@@ -2,6 +2,10 @@
 
 **Conhecimento com fundamento.**
 
+[**Acesse a demonstração do Lastro LGPD →**](https://sziukx5dqtzdt1oohyoznpce.2.25.231.34.sslip.io)
+
+MVP de portfólio disponível online, com acesso por conta Google.
+
 O **Lastro LGPD** é um assistente de pesquisa documental com inteligência artificial especializado em privacidade e proteção de dados pessoais. Em vez de exigir a leitura manual de leis e regulamentações, a aplicação permite fazer perguntas em linguagem natural e consultar passagens de documentos oficiais relacionadas à dúvida, com referências que podem ser conferidas na fonte.
 
 O projeto combina RAG (Retrieval-Augmented Generation), um grafo de conhecimento normativo e workflows de ingestão documental. Foi desenvolvido como um MVP funcional de engenharia de IA aplicada à pesquisa regulatória.
@@ -10,19 +14,29 @@ O projeto combina RAG (Retrieval-Augmented Generation), um grafo de conhecimento
 
 ## Interface
 
+### Página de acesso
+
+Antes de entrar, o usuário conhece o propósito do Lastro LGPD e seus três diferenciais: pesquisa inteligente, evidências verificáveis e conexões normativas. A autenticação utiliza o Google com Supabase Auth, sem senha própria da aplicação.
+
+![Página de login do Lastro LGPD — desktop, tema claro](docs/web/login-1440-light.png)
+
+![Página de login do Lastro LGPD — desktop, tema escuro](docs/web/login-1440-dark.png)
+
+| Mobile — tema claro | Mobile — tema escuro |
+| :---: | :---: |
+| <img src="docs/web/login-390-light.png" alt="Login do Lastro LGPD em celular, tema claro" width="280"> | <img src="docs/web/login-390-dark.png" alt="Login do Lastro LGPD em celular, tema escuro" width="280"> |
+
+### Pesquisa documental
+
 ![Lastro LGPD — interface de pesquisa em desktop](docs/web/desktop.png)
 
 [Versão mobile](docs/web/celular.png) · [Tema escuro](docs/web/escuro.png) · [Exemplo de resposta com evidências](docs/web/resposta.png)
 
-| Acesso ao Lastro LGPD | Tema claro | Tema escuro |
-| --- | --- | --- |
-| Desktop | [Ver login](docs/web/login-1440-light.png) | [Ver login](docs/web/login-1440-dark.png) |
-| Celular | [Ver login](docs/web/login-390-light.png) | [Ver login](docs/web/login-390-dark.png) |
-
-As capturas demonstram a interface com dados simulados. O frontend está hospedado no Coolify e integrado à arquitetura do backend Mastra Cloud. O Step T permite a entrada de qualquer conta Google pelo Supabase Auth após a configuração descrita abaixo.
+As capturas são da interface versionada no repositório, com serviços e dados simulados nos cenários de validação. A nova página, o login real com Google e o chat foram validados pelo proprietário após o deploy do Step T.1. O acesso à demonstração depende da configuração de publicação do Google OAuth.
 
 ## O que a aplicação faz
 
+- Oferece entrada com uma conta Google pelo Supabase Auth.
 - Recebe perguntas sobre a LGPD e as resoluções da ANPD em português.
 - Pesquisa um corpus de documentos normativos previamente publicados e relaciona informações entre dispositivos por meio de um grafo de conhecimento.
 - Apresenta passagens literais, identificação do documento, artigo, localização do trecho e link para a fonte oficial.
@@ -61,10 +75,11 @@ A aplicação web e o motor de IA são serviços independentes.
 
 ```mermaid
 flowchart TD
-    U[Usuário] --> W[Next.js · Lastro LGPD]
+    U[Usuário] --> W[Next.js · Lastro LGPD no Coolify]
+    W --> A[Supabase Auth · Google OAuth]
     W --> B[API autenticada · Mastra Cloud]
-    B --> M[OpenRouter · embeddings e geração]
-    B -.-> O[OpenAI direta · alternativa configurável]
+    B --> M[OpenRouter · geração gratuita e embeddings opcionais]
+    B --> O[OpenAI · embeddings diretos e fallback de geração]
     B --> D[Supabase · PostgreSQL e pgvector]
     B --> T[Turso · armazenamento do runtime]
     S[Mastra Studio · operador] --> B
@@ -76,11 +91,12 @@ flowchart TD
 | --- | --- |
 | Frontend | Next.js (App Router), React, TypeScript, Tailwind CSS |
 | Comunicação | Route Handlers (BFF), HTTP streaming, autenticação no servidor |
+| Autenticação | Supabase Auth, Google OAuth, PKCE e sessões SSR |
 | Orquestração de IA | Mastra, TypeScript, agentes e workflows |
 | Recuperação | RAG vetorial, GraphRAG, Mastra PgVector |
 | Banco documental | Supabase, PostgreSQL 17, pgvector |
 | Armazenamento do runtime | Turso / libSQL |
-| Modelos | Nemotron 3 Ultra, `gpt-4.1-mini` e `text-embedding-3-small` |
+| Modelos | Nemotron 3 Ultra Free, roteador `openrouter/free`, `gpt-4.1-mini` (fallback configurável) e `text-embedding-3-small` |
 | Testes e integração contínua | Node Test Runner, Playwright, GitHub Actions |
 | Hospedagem | Coolify (frontend) e Mastra Cloud (backend) |
 
@@ -93,7 +109,7 @@ flowchart TD
 5. O modelo seleciona referências entre os candidatos; o servidor verifica e renderiza as passagens originais com suas citações.
 6. O texto é encaminhado à interface, preservando os avisos emitidos pelo agente.
 
-A configuração do MVP utiliza o perfil S512, embeddings de 1.536 dimensões, até 18 candidatos finais, oito passagens distintas por resposta e limite de 768 tokens de saída por tentativa. Cada consulta realiza no máximo um embedding e uma tentativa de geração por provedor, sem retries. O consumo de embeddings é controlado por reservas e tentativas registradas em ledger.
+A configuração do MVP utiliza o perfil S512, embeddings de 1.536 dimensões, até 18 candidatos finais, oito passagens distintas por resposta e limite de 768 tokens de saída por tentativa. Cada consulta realiza no máximo um embedding e uma tentativa de geração por estágio da cadeia (modelo gratuito principal, fallback gratuito e fallback OpenAI, quando autorizado), sem retries adicionais. O consumo de embeddings é controlado por reservas e tentativas registradas em ledger.
 
 ### Ingestão documental
 
@@ -152,11 +168,11 @@ Acesse [http://127.0.0.1:3000](http://127.0.0.1:3000) e selecione **Continuar co
 
 O servidor mantém o token do backend e as chaves de IA fora do navegador. Enviar uma pergunta ao backend real pode gerar cobrança; selecionar uma sugestão apenas preenche o campo. Cancelar interrompe a leitura no cliente, mas não garante a interrupção do processamento já iniciado no provedor.
 
-### Step T — Google e Supabase Auth
+### Autenticação — Google e Supabase Auth
 
 O botão segue as [diretrizes de marca do Google](https://developers.google.com/identity/branding-guidelines). O ícone vem do SVG oficial para Android e Web, com a área de exibição limitada ao “G”. A página serve localmente o ícone e o subconjunto de Google Sans Medium usado no botão ([licença](apps/web/public/google/OFL.txt)). O clique abre `/auth/google`.
 
-1. No Google Cloud, configure a tela de consentimento com público **Externo** e os escopos básicos `openid`, email e perfil. Crie um cliente OAuth do tipo **Aplicativo da Web**. Cadastre a origem pública do Lastro em origens JavaScript e copie a URI de retorno exibida pelo provedor Google no Supabase para as URIs de redirecionamento autorizadas (normalmente `https://<ref>.supabase.co/auth/v1/callback`). Publique o aplicativo para permitir contas além dos usuários de teste.
+1. No Google Cloud, configure a tela de consentimento com público **Externo** e os escopos básicos `openid`, email e perfil. Crie um cliente OAuth do tipo **Aplicativo da Web**. Cadastre a origem pública do Lastro em origens JavaScript e copie a URI de retorno exibida pelo provedor Google no Supabase para as URIs de redirecionamento autorizadas (normalmente `https://<ref>.supabase.co/auth/v1/callback`). Conclua o branding, a política de privacidade e a configuração de publicação do OAuth antes de divulgar o produto amplamente.
 2. Em **Authentication → Providers** do projeto Supabase existente, habilite Google com o Client ID e o Client Secret. Guarde o segredo somente no Supabase. Permita novos cadastros e configure Google como único método de entrada do Lastro. Confira os demais usos do projeto antes de alterar provedores compartilhados.
 3. Em **Authentication → URL Configuration**, configure Site URL com a origem pública e autorize exatamente `https://<domínio-do-lastro>/auth/callback`. Para desenvolvimento, inclua apenas se necessário `http://127.0.0.1:3000/auth/callback`. Não use curingas. O servidor deriva o retorno de `WEB_ORIGIN` e ignora destinos enviados pelo navegador.
 4. No Coolify, configure as cinco variáveis acima no runtime do frontend. Mantenha as duas variáveis do Mastra. Não use prefixos `NEXT_PUBLIC_`, chaves secretas ou `service_role` do Supabase. Desative cache compartilhado das páginas e rotas de autenticação. Após migrar, remova `WEB_ACCESS_KEY` do Coolify e dos ambientes locais. O cookie `rag-session` perdeu efeito e todos devem entrar de novo.
@@ -256,7 +272,9 @@ Esses resultados são de uma amostra experimental pequena; **fidelidade literal 
 
 ## Implantação
 
-O frontend Next.js está hospedado em um projeto independente no Coolify, com o diretório base `/apps/web` e porta interna `3000`. A implantação utiliza a branch `master`, build Railpack e HTTPS. O backend Mastra Cloud continua associado à raiz do mesmo repositório.
+O [frontend publicado](https://sziukx5dqtzdt1oohyoznpce.2.25.231.34.sslip.io) está hospedado em um projeto independente no Coolify, com o diretório base `/apps/web` e porta interna `3000`. A implantação utiliza a branch `master`, build Railpack e HTTPS. O backend Mastra Cloud continua associado à raiz do mesmo repositório.
+
+Para automatizar os deployments de uma aplicação criada a partir de um repositório público, configure um webhook de push do GitHub no Coolify e mantenha o auto deploy habilitado. O deploy manual da interface do Step T.1 foi confirmado; o próximo disparo automático ainda precisa ser verificado.
 
 Para um ambiente de hospedagem equivalente, execute a instalação e o build em `apps/web`, iniciando o servidor em uma interface alcançável pelo proxy com `npx next start --hostname 0.0.0.0 --port 3000`. Configure as cinco variáveis do frontend somente no runtime. Os scripts de execução local usam loopback.
 
@@ -276,4 +294,4 @@ O servidor usa OAuth com PKCE e cookies HttpOnly, SameSite Lax e Secure em HTTPS
 
 O Lastro LGPD é um projeto de portfólio voltado à engenharia de sistemas de IA fundamentados em documentos. Seu objetivo é tornar o conhecimento sobre proteção de dados mais acessível, rastreável e verificável.
 
-O MVP é experimental e sem perfis próprios ou histórico persistente de conversas. Antes de uma disponibilização pública do produto, o acesso, a proteção de credenciais e as limitações da qualidade documental precisam ser reavaliados.
+O MVP está hospedado e é experimental, sem perfis próprios ou histórico persistente de conversas. A divulgação ampla ainda depende da finalização da publicação do OAuth, de uma política de privacidade pública e da rotação das credenciais de desenvolvimento. As limitações de qualidade documental e o consumo compartilhado de consultas devem ser considerados durante a demonstração.
